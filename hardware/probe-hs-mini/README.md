@@ -7,6 +7,8 @@ edge, the USB-C is flush with the left edge, and two M2 holes hold it in a case.
 
 The design is a native Waffle EDA project: open `probe-hs-mini.waffle` in Waffle 0.8.8 or later.
 
+![The board in 3D, from Waffle's STEP export](docs/3d-top.jpg)
+
 ![The routed board's top side, rendered by Waffle](docs/board-top.png)
 
 ![The bottom side, seen from below](docs/board-bottom.png)
@@ -90,7 +92,8 @@ moulding gives the real figure for this part.
 | `Schematic.wsch` | Rev B's sheet, without the parts listed above, with the new regulators, TC1 and JP1 |
 | `Board layout.wpcb` | the board: outline, 4-layer stack-up, rules, every part placed and routed, the GND and 3.3 V planes |
 | `libraries/` | Rev B's library and the four new parts (ME6211C33M5G-N, TLV75733PDRVR, TC2030-NL, BOOT pads) |
-| `docs/` | Waffle's renders: `board-top.png`, `board-bottom.png` (seen from below) and `board-3v3-layer.png` (inner layer 2) |
+| `docs/` | Waffle's renders: `board-top.png`, `board-bottom.png` (seen from below) and `board-3v3-layer.png` (inner layer 2); `3d-top.jpg` and `3d-bottom.jpg`, ray-traced from Waffle's STEP and GLB exports |
+| `models/`, `tools/models3d/` | the parts' 3D models as Waffle stores them, and the script that drew the three new ones |
 
 Rev B's unused library files (AMS1117-3.3, the tact switch, the test point, the 20-pin header, AO3401A, the PNP
 transistor, the 1 × 7 pin header), and first copies of the BOOT and Tag-Connect parts (`BOOT pads.wlib`,
