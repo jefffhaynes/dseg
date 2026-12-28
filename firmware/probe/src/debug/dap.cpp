@@ -135,8 +135,14 @@ DapOutcome Dap::dispatch(std::uint8_t id, ByteReader& request, ByteWriter& respo
     case Command::StartReport:
       return start_report(response);
   }
-  const DapOutcome outcome = trace_commands_.run(id, request, response);
-  return outcome == DapOutcome::Unknown ? supply_commands_.run(id, request, response) : outcome;
+  DapOutcome outcome = trace_commands_.run(id, request, response);
+  if (outcome == DapOutcome::Unknown) {
+    outcome = supply_commands_.run(id, request, response);
+  }
+  if (outcome == DapOutcome::Unknown) {
+    outcome = rvswd_commands_.run(id, request, response);
+  }
+  return outcome;
 }
 
 DapOutcome Dap::info(ByteReader& request, ByteWriter& response) const {

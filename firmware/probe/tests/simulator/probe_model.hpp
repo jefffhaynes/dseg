@@ -24,6 +24,7 @@
 #include "simulator/interrupt_controller.hpp"
 #include "simulator/jtag_target.hpp"
 #include "simulator/register_block.hpp"
+#include "simulator/rvswd_target.hpp"
 #include "simulator/serial_model.hpp"
 #include "simulator/spi_model.hpp"
 #include "simulator/swd_target.hpp"
@@ -37,8 +38,9 @@ class ProbeModel final : public platform::Machine {
  public:
   /// A probe that has just been powered up, with `target` on its cable, or nothing. A target
   /// comes with a supply of 3.3 V of its own.
-  explicit ProbeModel(SwdTarget* target = nullptr) : ProbeModel{target, target, nullptr} {}
-  explicit ProbeModel(JtagTarget* target) : ProbeModel{target, nullptr, target} {}
+  explicit ProbeModel(SwdTarget* target = nullptr) : ProbeModel{target, target, nullptr, nullptr} {}
+  explicit ProbeModel(JtagTarget* target) : ProbeModel{target, nullptr, target, nullptr} {}
+  explicit ProbeModel(RvswdTarget* target) : ProbeModel{target, nullptr, nullptr, target} {}
 
   enum class ResetKind : std::uint8_t { PowerOn, Pin, Software, Watchdog };
 
@@ -177,7 +179,7 @@ class ProbeModel final : public platform::Machine {
     RegisterBlock& registers;
   };
 
-  ProbeModel(Target* target, SwdTarget* swd, JtagTarget* jtag);
+  ProbeModel(Target* target, SwdTarget* swd, JtagTarget* jtag, RvswdTarget* rvswd);
 
   [[nodiscard]] std::array<Peripheral, 7> list_peripherals();
   /// The registers of the peripheral at `block`, or null if the class handles them itself.
@@ -199,6 +201,8 @@ class ProbeModel final : public platform::Machine {
   void check_data_direction() const;
   /// Passes an edge of the probe's SWCLK or TCK on to the target.
   void update_clock();
+  /// Passes a change of SWCLK or SWDIO on to a target that speaks RVSWD.
+  void update_rvswd(bool clock);
   /// Passes a change of the target's nRESET on to it.
   void update_reset();
   /// Passes what the target drives now on to the probe's inputs.
@@ -240,6 +244,7 @@ class ProbeModel final : public platform::Machine {
   Target* target_ = nullptr;
   SwdTarget* swd_ = nullptr;
   JtagTarget* jtag_ = nullptr;
+  RvswdTarget* rvswd_ = nullptr;
   std::uint64_t now_ = 0;
 
   std::array<GpioModel, 4> ports_;
@@ -281,6 +286,8 @@ class ProbeModel final : public platform::Machine {
   std::uint64_t last_target_reset_ = 0;
   bool target_clock_ = true;
   std::uint64_t target_clocks_ = 0;
+  /// What the probe drove SWDIO to, if it did, when an RVSWD target last heard of a change.
+  std::optional<bool> rvswd_probe_;
   std::chrono::nanoseconds round_trip_{20};
   /// SWDIO as the target drives it, and TDO, both at the probe's end.
   DelayedLine swd_data_;

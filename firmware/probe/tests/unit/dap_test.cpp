@@ -14,6 +14,7 @@
 
 #include "board/identity.hpp"
 #include "chip/watchdog.hpp"
+#include "simulator/register_file.hpp"
 #include "simulator/running_probe.hpp"
 #include "simulator/scripted_target.hpp"
 #include "simulator/tap_chain.hpp"
@@ -37,6 +38,7 @@ class Bench {
  public:
   explicit Bench(TapChain* chain = nullptr) : probe{chain} {}
   explicit Bench(simulator::ScriptedTarget* target) : probe{target} {}
+  explicit Bench(simulator::RvswdTarget* target) : probe{target} {}
 
   Bytes send(const Bytes& request) {
     std::array<std::uint8_t, Dap::kPacketSize> response{};
@@ -84,6 +86,7 @@ class Packet {
 
 const Bytes kConnectSwd{0x02, 0x01};
 const Bytes kConnectJtag{0x02, 0x02};
+const Bytes kConnectRvswd{0x85};
 /// `DAP_SWJ_Sequence`: from anywhere to Run-Test/Idle.
 const Bytes kResetTaps{0x12, 0x06, 0b01'1111};
 const Bytes kUnderstoodNothing{0xFF};
@@ -588,6 +591,59 @@ TEST_CASE("the slowest clock with the longest sequences keeps the watchdog fed")
   CHECK(bench.send(sequences) == Bytes{command, 0x00});
 }
 
+TEST_CASE("RVSWD reads and writes the registers of a debug module") {
+  simulator::RegisterFile target;
+  target.registers = {{0x11, 0x0040'0382}, {0x7F, 0x305B'0508}};
+  Bench bench{&target};
+  CHECK(bench.send(kConnectRvswd) == Bytes{0x85, 0x00});
+  CHECK(bench.probe.model.drives_target());
+  CHECK(bench.send({0x86, 0x04, 0x7F, 0x90, 0x01, 0x00, 0x00, 0x80, 0x11, 0x10}) ==
+        Bytes{0x86, 0x04, 0x01, 0x08, 0x05, 0x5B, 0x30, 0x82, 0x03, 0x40, 0x00, 0x01, 0x00, 0x00,
+              0x80});
+  CHECK(target.writes == std::vector{simulator::RegisterFile::Write{0x10, 0x8000'0001}});
+  CHECK(bench.send({0x86, 0x00}) == Bytes{0x86, 0x00, 0x01});
+  CHECK(bench.send({0x03}) == Bytes{0x03, 0x00});
+  CHECK_FALSE(bench.probe.model.drives_target());
+}
+
+TEST_CASE("RVSWD stops at the first read that fails") {
+  simulator::RegisterFile target;
+  Bench bench{&target};
+  bench.send(kConnectRvswd);
+  target.corrupt_next_read();
+  CHECK(bench.send({0x86, 0x03, 0x84, 0x44, 0x33, 0x22, 0x11, 0x04, 0x85, 0x01, 0x00, 0x00,
+                    0x00}) == Bytes{0x86, 0x01, 0x08});
+  CHECK(target.writes == std::vector{simulator::RegisterFile::Write{0x04, 0x1122'3344}});
+}
+
+TEST_CASE("RVSWD accesses need a session of their own") {
+  simulator::RegisterFile target;
+  Bench bench{&target};
+  CHECK(bench.send({0x86, 0x01, 0x11}) == Bytes{0x86, 0x00, 0x07});
+  CHECK(bench.send({0x86, 0x01, 0x90, 0x01, 0x00, 0x00, 0x00}) == Bytes{0x86, 0x00, 0x07});
+  bench.send(kConnectRvswd);
+  CHECK(bench.send({0x05, 0x00, 0x01, 0x02}) == Bytes{0x05, 0x00, 0x07});
+  CHECK(target.frames() == 0);
+}
+
+TEST_CASE("RVSWD accesses that don't fit do nothing") {
+  simulator::RegisterFile target;
+  Bench bench{&target};
+  bench.send(kConnectRvswd);
+  // The second write lacks a byte.
+  CHECK(bench.send({0x86, 0x02, 0x90, 0x01, 0x00, 0x00, 0x00, 0x90, 0x01, 0x00, 0x00}) ==
+        kUnderstoodNothing);
+  Bytes many_reads{0x86, 128};
+  many_reads.resize(2 + 128, 0x11);
+  CHECK(bench.send(many_reads) == Bytes{0x86, 0x00, 0xFF});
+  CHECK(target.frames() == 0);
+
+  many_reads[1] = 127;
+  many_reads.pop_back();
+  CHECK(bench.send(many_reads).size() == 3 + (4 * 127));
+  CHECK(target.frames() == 127);
+}
+
 namespace {
 
 /// Random packets that start with a command the probe has. The sanitizers, the library's own
@@ -614,10 +670,10 @@ class RandomPackets {
   }
 
  private:
-  static constexpr std::array<std::uint8_t, 33> kCommands{
-      0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A,
-      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A,
-      0x1B, 0x1C, 0x1D, 0x1E, 0x7E, 0x7F, 0x80, 0x81, 0x82, 0x83, 0x84,
+  static constexpr std::array<std::uint8_t, 35> kCommands{
+      0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x10,
+      0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C,
+      0x1D, 0x1E, 0x7E, 0x7F, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86,
   };
 
   [[nodiscard]] std::size_t below(std::size_t limit) { return random_() % limit; }

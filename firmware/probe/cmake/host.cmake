@@ -22,6 +22,7 @@ add_library(simulator STATIC
   tests/simulator/interrupt_controller.cpp
   tests/simulator/memory_map.cpp
   tests/simulator/probe_model.cpp
+  tests/simulator/rvswd_port.cpp
   tests/simulator/serial_model.cpp
   tests/simulator/spi_model.cpp
   tests/simulator/tap_chain.cpp
@@ -59,6 +60,7 @@ add_executable(unit-tests
   tests/unit/jtag_test.cpp
   tests/unit/main.cpp
   tests/unit/native_protocol_test.cpp
+  tests/unit/rvswd_test.cpp
   tests/unit/serial_port_test.cpp
   tests/unit/swd_test.cpp
   tests/unit/target_supply_test.cpp

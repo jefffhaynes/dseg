@@ -59,8 +59,8 @@ class SamplingWindow {
 
 }  // namespace
 
-ProbeModel::ProbeModel(Target* target, SwdTarget* swd, JtagTarget* jtag)
-    : target_{target}, swd_{swd}, jtag_{jtag} {
+ProbeModel::ProbeModel(Target* target, SwdTarget* swd, JtagTarget* jtag, RvswdTarget* rvswd)
+    : target_{target}, swd_{swd}, jtag_{jtag}, rvswd_{rvswd} {
   constexpr double kUsualMillivolts = 3'300;
   analog_.start_with_target_supply(target == nullptr ? 0 : kUsualMillivolts);
 }
@@ -69,6 +69,7 @@ ProbeModel::ProbeModel(const ProbeModel& before, ResetKind kind)
     : target_{before.target_},
       swd_{before.swd_},
       jtag_{before.jtag_},
+      rvswd_{before.rvswd_},
       now_{before.now_},
       flash_{before.flash_},
       boot_button_held_{before.boot_button_held_} {
@@ -552,6 +553,9 @@ void ProbeModel::update_clock() {
   const bool towards_target = outputs(B, 10) && ports_[B].latch(10);
   // The cable's own pull-up holds the line when the probe does not drive it.
   const bool level = !towards_target || clock_net();
+  if (rvswd_ != nullptr) {
+    update_rvswd(level);
+  }
   if (level == target_clock_) {
     return;
   }
@@ -569,12 +573,29 @@ void ProbeModel::update_clock() {
   update_target_lines();
 }
 
+void ProbeModel::update_rvswd(bool clock) {
+  std::optional<bool> probe = probe_drives_data();
+  if (probe && !outputs(A, 7)) {
+    // Nothing but the wiring holds the input of U5, until it turns round.
+    probe = rvswd_probe_.value_or(true);
+  }
+  if (clock == target_clock_ && probe == rvswd_probe_) {
+    return;
+  }
+  rvswd_probe_ = probe;
+  rvswd_->lines_changed(clock, probe);
+  update_target_lines();
+}
+
 void ProbeModel::update_target_lines() {
   const double arrival = static_cast<double>(now_) +
                          clocks_.cycles(std::chrono::duration<double>{round_trip_}.count());
   if (swd_ != nullptr) {
     // The line has a pull-up, so it is high when nobody drives it.
     swd_data_.change(swd_->driving().value_or(true), arrival);
+  }
+  if (rvswd_ != nullptr) {
+    swd_data_.change(rvswd_->driving().value_or(true), arrival);
   }
   if (jtag_ != nullptr && !target_clock_) {
     jtag_out_.change(jtag_->data_out(), arrival);

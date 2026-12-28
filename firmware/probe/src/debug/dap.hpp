@@ -14,6 +14,7 @@
 #include "core/packet.hpp"
 #include "debug/dap_outcome.hpp"
 #include "debug/pin_set.hpp"
+#include "debug/rvswd_commands.hpp"
 #include "debug/session.hpp"
 #include "debug/supply_commands.hpp"
 #include "debug/trace_commands.hpp"
@@ -42,6 +43,7 @@ class Dap {
         status_led_{status_led},
         trace_commands_{trace},
         supply_commands_{supply},
+        rvswd_commands_{session},
         serial_number_{serial_number},
         start_report_{start_report} {}
 
@@ -119,6 +121,7 @@ class Dap {
   board::StatusLed& status_led_;
   TraceCommands trace_commands_;
   SupplyCommands supply_commands_;
+  RvswdCommands rvswd_commands_;
   std::string_view serial_number_;
   chip::StartReport start_report_;
   std::size_t packet_size_ = kPacketSize;
