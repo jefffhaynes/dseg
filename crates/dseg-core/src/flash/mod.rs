@@ -55,6 +55,16 @@ pub trait FlashDriver: Send {
         Ok(())
     }
 
+    /// Fails if any of `sectors` can't be changed to what it should hold. They are pairs of
+    /// start and contents. Called before anything is erased, for drivers that can tell.
+    fn check_changes(
+        &mut self,
+        _mem: &mut dyn MemoryAccess,
+        _sectors: &[(u32, &[u8])],
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Erases whole sectors covering `[address, address + len)`.
     fn erase(&mut self, mem: &mut dyn MemoryAccess, address: u32, len: u32) -> Result<()>;
 
@@ -141,8 +151,8 @@ pub struct Outcome {
 #[derive(Debug)]
 struct Sector {
     start: u32,
-    /// Value of an erased byte.
-    erased: u8,
+    /// What the sector holds when it is erased.
+    erased: Vec<u8>,
     /// The bytes the sector should end up holding.
     desired: Vec<u8>,
     /// Which bytes the image sets.
@@ -200,12 +210,15 @@ fn plan(
                 Error::Flash("the image runs past the end of the address space".into())
             })?;
             let (start, size) = sector_of(memory, at)?;
-            let sector = sectors.entry(start).or_insert_with(|| Sector {
-                start,
-                erased: erased(start),
-                desired: vec![erased(start); size as usize],
-                covered: vec![false; size as usize],
-                current: None,
+            let sector = sectors.entry(start).or_insert_with(|| {
+                let erased: Vec<u8> = (start..=start + (size - 1)).map(erased).collect();
+                Sector {
+                    start,
+                    desired: erased.clone(),
+                    erased,
+                    covered: vec![false; size as usize],
+                    current: None,
+                }
             });
             let from = (at - start) as usize;
             let n = (size as usize - from).min(data.len() - offset);
@@ -293,6 +306,12 @@ fn run(
         }
     }
 
+    let changes: Vec<(u32, &[u8])> = work
+        .iter()
+        .map(|start| (*start, sectors[start].desired.as_slice()))
+        .collect();
+    driver.check_changes(mem, &changes)?;
+
     // Erase.
     if options.erase_all {
         progress(Progress {
@@ -310,13 +329,7 @@ fn run(
         let needs_erase: Vec<(u32, u32)> = work
             .iter()
             .map(|start| &sectors[start])
-            .filter(|s| {
-                let erased = s
-                    .current
-                    .as_ref()
-                    .is_some_and(|c| c.iter().all(|&b| b == s.erased));
-                !erased
-            })
+            .filter(|s| s.current.as_ref() != Some(&s.erased))
             .map(|s| (s.start, s.len()))
             .collect();
         let total: u64 = needs_erase.iter().map(|&(_, len)| u64::from(len)).sum();
@@ -346,8 +359,9 @@ fn run(
     let mut chunks: Vec<(u32, &[u8])> = Vec::new();
     for start in &work {
         let sector = &sectors[start];
-        for (i, chunk) in sector.desired.chunks(max).enumerate() {
-            if let Some((from, to)) = programmed_span(chunk, unit, sector.erased) {
+        let erased = sector.erased.chunks(max);
+        for (i, (chunk, erased)) in sector.desired.chunks(max).zip(erased).enumerate() {
+            if let Some((from, to)) = programmed_span(chunk, unit, erased) {
                 let address = sector.start + (i * max + from) as u32;
                 chunks.push((address, &chunk[from..to]));
             }
@@ -421,11 +435,12 @@ fn group(sectors: &[(u32, u32)]) -> Vec<(u32, u32)> {
     runs
 }
 
-/// The part of `chunk` that needs programming, widened to whole units: `None` if every
-/// byte is `erased`.
-fn programmed_span(chunk: &[u8], unit: usize, erased: u8) -> Option<(usize, usize)> {
-    let first = chunk.iter().position(|&b| b != erased)?;
-    let last = chunk.iter().rposition(|&b| b != erased)?;
+/// The part of `chunk` that needs programming, widened to whole units: `None` if it is all
+/// as `erased` has it.
+fn programmed_span(chunk: &[u8], unit: usize, erased: &[u8]) -> Option<(usize, usize)> {
+    let differs = |(byte, erased): (&u8, &u8)| byte != erased;
+    let first = chunk.iter().zip(erased).position(differs)?;
+    let last = chunk.iter().zip(erased).rposition(differs)?;
     let from = first / unit * unit;
     let to = ((last / unit) + 1) * unit;
     Some((from, to.min(chunk.len())))
@@ -590,14 +605,31 @@ mod tests {
     #[test]
     fn programmed_spans_skip_erased_ends() {
         let mut chunk = vec![0xFF; 64];
-        assert_eq!(programmed_span(&chunk, 4, 0xFF), None);
+        let ones = [0xFF; 64];
+        assert_eq!(programmed_span(&chunk, 4, &ones), None);
         chunk[5] = 0;
         chunk[17] = 0;
-        assert_eq!(programmed_span(&chunk, 4, 0xFF), Some((4, 20)));
-        assert_eq!(programmed_span(&chunk, 256, 0xFF), Some((0, 64)));
+        assert_eq!(programmed_span(&chunk, 4, &ones), Some((4, 20)));
+        assert_eq!(programmed_span(&chunk, 256, &ones), Some((0, 64)));
         // Flash that erases to zero needs the ones programmed instead.
-        assert_eq!(programmed_span(&chunk, 4, 0x00), Some((0, 64)));
-        assert_eq!(programmed_span(&[0; 8], 4, 0x00), None);
+        assert_eq!(programmed_span(&chunk, 4, &[0; 64]), Some((0, 64)));
+        assert_eq!(programmed_span(&[0; 8], 4, &[0; 8]), None);
+    }
+
+    #[test]
+    fn erased_bytes_can_depend_on_the_address() {
+        let memory = [flash(0, 0x1000, 0x1000)];
+        let erased = |address| if address % 2 == 0 { 0x39 } else { 0xE3 };
+        let sectors = plan(&memory, &[(8, &[1, 2])], &erased).unwrap();
+        let sector = &sectors[&0];
+        assert_eq!(
+            sector.desired[..12],
+            *b"\x39\xE3\x39\xE3\x39\xE3\x39\xE3\x01\x02\x39\xE3"
+        );
+        assert_eq!(
+            programmed_span(&sector.desired, 4, &sector.erased),
+            Some((8, 12))
+        );
     }
 
     #[test]

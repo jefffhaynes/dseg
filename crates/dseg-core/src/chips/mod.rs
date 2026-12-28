@@ -9,6 +9,7 @@
 //! - [`rp2040`]: RP2040, from `CHIP_ID`, with both cores on the multi-drop bus.
 //! - [`stm32n6`]: STM32N6, from the debug port's `TARGETID`, with its core behind access
 //!   port 1; SRAM only, as its external flash needs a loader.
+//! - [`ch32v305`]: CH32V305, from the chip ID in its RISC-V debug module.
 //!
 //! Chips outside these families can be described from outside, typically from a
 //! CMSIS-Pack read by `dseg-pack`: a [`ChipDefinition`] gives the memory map and the
@@ -18,6 +19,7 @@
 //! A chip no family recognises and nothing describes gets the architectural Cortex-M
 //! memory map and no flash driver.
 
+pub mod ch32v305;
 pub mod nrf52;
 pub mod rp2040;
 pub mod stm32f4;
@@ -33,7 +35,7 @@ use crate::target::{
 };
 use crate::{Error, Probe, Result};
 
-/// Chip families, by the key [`Identity::family`] uses.
+/// Families of Arm chips, by the key [`Identity::family`] uses.
 pub const FAMILIES: &[&str] = &["stm32f4", "nrf52", "rp2040", "stm32n6"];
 
 /// What identification found.

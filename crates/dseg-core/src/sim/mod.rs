@@ -59,6 +59,7 @@ pub mod chips;
 pub mod jtag;
 pub mod riscv;
 mod thumb;
+pub mod wch;
 
 use chips::CoreConfig;
 pub use chips::{Nrf52Sim, Rp2040Sim, SimChip, SimFlash, SimWdt, Stm32F4Sim, XipState};
