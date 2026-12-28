@@ -28,7 +28,7 @@ for what still needs a look.
 | First programming | five test pads | Tag-Connect TC2030-NL pads (TC1): bare pads, nothing fitted |
 | BOOT | tact switch | two bare pads on the bottom (JP1); short them while plugging in, for recovery only |
 | Mounting | four M2 holes | two M2 holes, at (12.2, 2.6) and (26.5, 17.4) |
-| Vias | 0.6 mm, 0.3 mm drill | 0.45 mm, 0.2 mm drill |
+| Vias | 0.6 mm, 0.3 mm drill | 0.45 mm, 0.3 mm drill |
 | Parts | 72 fitted | 60 fitted (TC1 and JP1 are copper only) |
 
 Everything else is Rev B's circuit: the CH32V305GBU6, its 12 MHz crystal, the USBLC6-2SC6, the TPS22917 load
@@ -56,12 +56,32 @@ plating, no copper).
   DRV0006A land pattern.
 - **No paste** on the Tag-Connect and BOOT pads, which must stay flat: their land patterns have paste turned off.
   Check the paste layer in the gerbers.
-- **Vias** are 0.45 mm with a 0.2 mm drill, JLCPCB's multilayer minimums as their capabilities page gave them on
-  28 December 2026. JLCPCB has charged extra for small vias before, so check the price on the order page; if
-  0.2 mm costs more, the board needs another look at 0.3 mm.
+- **U10's pin 2.** The maker's EasyEDA symbol (LCSC C55114419) names pin 2 ADJ where TI's fixed part has NC. It
+  is open on this board, which is right if the fixed 3.3 V part leaves it unused; check that in the same datasheet.
+- **U10's rotation at JLCPCB.** JLCPCB's land pattern for C55114419 has the pins along the top and bottom (pin 1
+  bottom left), where Waffle's has them down the sides, so its placement needs 270° more than Waffle's: 90° on
+  this board. `tools/jlc_upload.py` adds it; check that JLCPCB's placement preview shows its pin-1 dot at the
+  bottom right of U10, beside the silk dot.
 - **The project id** in `probe-hs-mini.waffle` is the same as Rev B's, because this project started as a copy of
   Rev B's files (renamed in Waffle). Waffle is happy with it; give it a new id if both are ever opened in one
   workspace.
+
+## Ordering at JLCPCB
+
+Run Waffle's **JLCPCB order** output job (revision A, into `jobs`), then
+
+    python tools/jlc_upload.py probe-hs-mini-outputs/jobs/probe-hs-mini-A-JLCPCB-<date>
+
+and upload `probe-hs-mini-Gerber.zip`, `BOM-probe-hs-mini-JLC-upload.csv` and `CPL-probe-hs-mini-JLC-upload.csv`.
+The script is Rev B's with this board's names: it leaves out TC1 and JP1, writes plain-ASCII values, adds JLCPCB's
+rotation offsets by LCSC part (U10's included) and moves J1 to the centre of its pins. Order settings: 4 layers,
+1.6 mm, lead-free HASL, 0.3 mm vias, Economic assembly on the top side, and Confirm Parts Placement, since JLCPCB
+has no 3D model for J2.
+
+Quote of 28 December 2026 for five assembled boards: $7.00 for the boards and $60.86 for assembly ($20.08 parts,
+$27.81 for nine extended parts, $8.24 setup, $1.55 stencil, $1.82 placement, $0.45 placement check, $0.91
+nitrogen reflow), $67.86 before shipping; 3 days for the boards and 3 to 4 for assembly. All 26 parts lines
+matched and were in stock.
 
 ## The case
 
@@ -93,6 +113,7 @@ moulding gives the real figure for this part.
 | `Board layout.wpcb` | the board: outline, 4-layer stack-up, rules, every part placed and routed, the GND and 3.3 V planes |
 | `libraries/` | Rev B's library and the four new parts (ME6211C33M5G-N, TLV75733PDRVR, TC2030-NL, BOOT pads) |
 | `docs/` | Waffle's renders: `board-top.png`, `board-bottom.png` (seen from below) and `board-3v3-layer.png` (inner layer 2); `3d-top.jpg` and `3d-bottom.jpg`, ray-traced from Waffle's STEP and GLB exports |
+| `tools/jlc_upload.py` | turns Waffle's JLCPCB BOM and placement files into the ones to upload (see Ordering) |
 | `models/`, `tools/models3d/` | the parts' 3D models as Waffle stores them, and the script that drew the three new ones |
 
 Rev B's unused library files (AMS1117-3.3, the tact switch, the test point, the 20-pin header, AO3401A, the PNP
@@ -111,7 +132,7 @@ leaving a ring for vias round it. Target power (U10, U11 and their capacitors) r
 
 ## Routing and checks
 
-**Routing.** 312 tracks and 141 vias (all 0.45 mm, 0.2 mm drill). Signals are 0.15 mm; GND and 3.3 V 0.2 to 0.4 mm
+**Routing.** 312 tracks and 141 vias (all 0.45 mm, 0.3 mm drill). Signals are 0.15 mm; GND and 3.3 V 0.2 to 0.4 mm
 (the short links from pads to plane vias are 0.4 mm); VBUS, VTREF and the target-power lines 0.3 mm. Most of it is on the top layer (about 290 mm of track) and the
 bottom (about 200 mm). Four short hops (SWDIO_B, TDI_A, VTREF and VTREF_SENSE, 17 mm together) run on the 3.3 V
 plane layer; the plane is still one piece and every 3.3 V via reaches it. Inner layer 1 is solid GND.
@@ -131,6 +152,13 @@ into the GND plane.
 | Starved thermal relief | 29 | small GND pads where only one spoke of the outer pour reaches them; each has its own track to the GND plane |
 | Unrouted | 2 | U2's pins 1 to 6 and 3 to 4 are joined inside the part (ST's USBLC6-2 datasheet, page 1), so the USB lines run through it |
 | Symbol and footprint pins | 2 | J1 and Y1 carry Rev B's pin naming (J1's symbol pins by name, Y1's fourth pad unnamed); every pad still has its net |
+
+**Vias.** The board was routed with 0.2 mm drills, but at JLCPCB a 0.2 mm via makes them add a 4-wire Kelvin
+test and TG155 laminate: five bare boards cost $43.66 that way against $7.10 with 0.3 mm drills (28 December
+2026). The pads stayed 0.45 mm, so every via kept its place and every copper gap; only the drill changed, through
+Waffle, and the via rule now asks for 0.3 mm. The closest holes are now 0.2 mm apart (two GND vias between U3 and U5), JLCPCB's
+via hole-to-hole minimum, and the 0.075 mm rings are what JLCPCB's 0.3/0.45 mm via gives (Waffle lists each as a
+hint). One 3.3 V via beside U3's pin 21 moved 0.05 mm left so its hole stays 0.1 mm off the pad.
 
 Two rules were added for this board: vias in U3's exposed pad are allowed (the five thermal vias of the maker's
 land pattern), and the top pour may leave a pad without spokes, since every such pad has its own via. Passive parts carry no silk names: at 1 mm, JLCPCB's smallest legible text, there
