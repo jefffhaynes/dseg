@@ -4,7 +4,10 @@ dseg, the **Debug Server for Embedded Gear**, is an open, AI-first debug probe e
 probe hardware, probe firmware, a host-to-probe wire protocol, a Rust host core with a C
 ABI, and a command line and MCP surface that AI agents can drive as easily as people can.
 
-![probe-hs Rev A, rendered from its board file with the project's own 3D models](docs/images/probe-hs-3d.png)
+![The first probe-hs board, its blue LED lit, connected by ribbon cable to a Nordic nRF7002 DK, with a Raspberry Pi beside it](docs/images/probe-hs-photo.jpg)
+
+*The first probe-hs board (Rev A) debugging the nRF5340 on a Nordic nRF7002 DK. The Raspberry
+Pi on the left wrote its bootloader.*
 
 The command is `dseg`, and the crates, environment variables and C symbols share that
 prefix. The project is not related to the [DSEG](https://github.com/keshikan/DSEG)
@@ -20,7 +23,7 @@ programmer code, fetched at build time.
 
 - **probe-hs**, our own high-speed debug probe: a 64 × 38 mm board with 480 Mbit/s USB-C,
   SWD and JTAG, SWO, a virtual COM port and target I/O from 1.2 to 5.5 V, aimed at what
-  SEGGER's J-Link BASE does. Rev A is ordered from JLCPCB, and it has a 3D-printed case.
+  established commercial probes do. The first Rev A board works, and it has a 3D-printed case.
   Rev B, designed, fixes Rev A's target-power protection.
   See [probe-hs](#probe-hs).
 - **Probe firmware** for it, in [`firmware/`](firmware/): CMSIS-DAP v2 and our native wire
@@ -48,7 +51,9 @@ simulated board, with no hardware.
 
 ## probe-hs
 
-![probe-hs Rev A from above, rendered from its board file](docs/images/probe-hs-top.png)
+| Rev A in 3D | From above |
+|---|---|
+| ![probe-hs Rev A, rendered from its board file with the project's own 3D models](docs/images/probe-hs-3d.png) | ![probe-hs Rev A from above, rendered from its board file](docs/images/probe-hs-top.png) |
 
 probe-hs is the project's own probe. [hardware/probe-hs](hardware/probe-hs/) has the
 design in full; in short:
@@ -60,7 +65,7 @@ design in full; in short:
 | Target interface | SWD and JTAG clocked from SPI at up to 18 MHz (36 MHz worth trying for SWD), SWO, a virtual COM port, nTRST and reset |
 | Target voltage | 1.2 to 5.5 V, with a 74LVC1T45 translator on every line |
 | Target power | 3.3 V on VTREF, switched, about 300 mA. Rev B feeds it from a regulator of its own, so a target with a higher supply can't reach the probe's 3.3 V rail; on Rev A, as ordered, the interlock meant to stop that doesn't work (see [Target power](hardware/probe-hs/README.md#target-power)) |
-| Connectors | J-Link's 20-pin 2.54 mm and Arm's 10-pin 1.27 mm Cortex Debug, both keyed box headers. The [target adapter](hardware/target-adapter/) adds STM32's STDC14, TI's 14-pin JTAG, Arm's 20-pin Cortex Debug+ETM and Raspberry Pi's 3-pin debug connector |
+| Connectors | The common 20-pin 2.54 mm JTAG and SWD header and Arm's 10-pin 1.27 mm Cortex Debug, both keyed box headers. The [target adapter](hardware/target-adapter/) adds STM32's STDC14, TI's 14-pin JTAG, Arm's 20-pin Cortex Debug+ETM and Raspberry Pi's 3-pin debug connector |
 | Board | 64 × 38 mm, two layers, every fitted part on the top side so JLCPCB assembles it in one pass |
 | Parts | about $4.51 for one board and $2.51 each at 1,000 (Rev B), at JLCPCB's prices in December 2026 |
 
@@ -94,9 +99,9 @@ The project is built in layers. Each one talks only to the layers next to it.
 | 1. Probe hardware | The physical probes, probe-hs and probe-lite, and the target adapter: target connectors, level shifting, target power and sensing, USB. | [`hardware/`](hardware/) |
 | 2. Probe firmware | Runs on probe-hs. Drives SWD/JTAG, SWO, the virtual COM port and target power, and serves CMSIS-DAP v2 and the native wire protocol over high-speed USB. A USB DFU bootloader updates it. | [`firmware/`](firmware/) |
 | 3. Host-to-probe protocol | Framed, batched requests and responses between host and probe. This crate is the host's side; the firmware has its own in C++, and tests run the two against each other. | [`crates/dseg-proto`](crates/dseg-proto) |
-| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and SEGGER J-Link (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
+| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and one more commercial probe family (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
 | 4b. Engine | Owns every probe of a process and shares each attached target between any number of clients: async sessions, a cached state snapshot, halt/reset events, and a guard on irreversible writes. Every client (API, MCP, CLI, RTT) builds on it. | [`crates/dseg-engine`](crates/dseg-engine) |
-| 4c. RTT | SEGGER RTT on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
+| 4c. RTT | Real-time transfer (RTT) on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
 | 4d. Bench | Runs the same reads and flashes through the engine and through the probe-rs command line tool (never linked) on a real board, reports differences and timings, and records each engine session so the test suite replays it without the board. | [`crates/dseg-bench`](crates/dseg-bench) |
 | 4e. Symbols | ELF and DWARF: functions, inlined frames, source lines, CFI unwinding, local and global variables, and C expressions over them. | [`crates/dseg-sym`](crates/dseg-sym) |
 | 5. The API | One typed, versioned API for every client: 49 methods over JSON-RPC, each with a JSON schema, a one-line summary in every answer, the target's state, suggested next calls, and errors that say how to recover. The debug server (`dseg daemon`) implements it on the engine and adds leases, confirmations for irreversible steps, a journal, events and idempotent retries. | [`crates/dseg-api`](crates/dseg-api), [`crates/dseg-server`](crates/dseg-server) |
@@ -227,7 +232,7 @@ cargo run -p dseg-cli -- rtt plot -s rpm,temp            # numbers from name=val
 
 On a real target it attaches through the engine (`--elf app.elf` finds the control block
 by symbol and decodes defmt). Typed lines go to down channel 0; `--telnet` serves channel 0
-on J-Link's port 19021 so existing scripts keep working; `--until` and `--fail-on` turn it
+on port 19021, where existing scripts expect it; `--until` and `--fail-on` turn it
 into a CI step with an exit status. `dseg rtt --help` lists the rest.
 
 ### The debug server, `dseg call` and MCP
@@ -372,7 +377,7 @@ session.
 ### The app
 
 `dseg app` opens the debugger's app in a window of its own. At its simplest it is a
-lightweight RTT viewer and flasher, in the spirit of SEGGER's RTT Viewer and J-Flash Lite:
+lightweight RTT viewer and flasher:
 
 - **Console**: every RTT channel live on one timeline, with search, filters, plots,
   halt-on triggers, input to the target, and logging to a file.
@@ -426,9 +431,9 @@ Early, and mostly tested against the simulator.
   to a running core, SRAM reads and writes, run control, breakpoints, loading firmware into
   SRAM, RTT both ways, `dseg rtt`, and `dseg gdb` with GDB 13.2 (`load`, `run`, breakpoints, a
   watchpoint, stepping, a fault and its diagnosis, and a detach that leaves the firmware
-  running). The J-Link backend, written from SEGGER's published USB protocol, has run on a
-  J-Link V11 with an nRF5340 at 1, 4 and 12 MHz SWD: listing, attaching to a running core,
-  memory reads and writes, halt, step and resume, and a close that leaves the firmware
+  running). A backend for another commercial probe, written from its published USB protocol,
+  has run on that probe with an nRF5340 at 1, 4 and 12 MHz SWD: listing, attaching to a running
+  core, memory reads and writes, halt, step and resume, and a close that leaves the firmware
   running. The CMSIS-DAP v2 backend has run on the first probe-hs with an nRF5340, up to
   18 MHz SWD: attaching to a running core, memory reads, halt, step, a breakpoint, resume and
   RTT. `dseg list` enumerates real USB devices.
@@ -455,7 +460,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 | Flash and step from VS Code, Eclipse or GDB | Yes | Partly |
 | Breakpoints and watchpoints | Yes | Partly |
 | FPU, Helium and TrustZone registers (M33, M55, M85) | Yes | Partly |
-| Logging over RTT (SEGGER RTT, defmt, Zephyr) | Yes | Exists |
+| Logging over RTT (plain text, defmt, Zephyr) | Yes | Exists |
 | printf and PC sampling over SWO | Yes | Partly |
 | Serial console from the target's UART (VCOM) | Partly | Partly |
 | Watch and plot variables while running | Yes | Partly |
@@ -463,7 +468,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 | Semihosting | Yes | Gap |
 | Attach without resetting, including sleeping parts | Yes | Partly |
 | Targets from 1.2 V to 5 V | Yes | Partly |
-| Downloads near J-Link BASE's 1 MB/s | Yes | Partly |
+| Downloads near 1 MB/s | Yes | Partly |
 
 ### Stuck or locked chips
 
@@ -500,7 +505,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 |---|---|---|
 | Keil MDK and IAR Embedded Workbench | Yes | Exists |
 | OpenOCD, pyOCD, probe-rs, Zephyr west, PlatformIO, MCUXpresso | Yes | Exists |
-| Vendor tools tied to J-Link (nrfutil, Simplicity Commander, Ozone) | Yes | Gap |
+| Vendor tools tied to one maker's probes (nrfutil, Simplicity Commander) | Yes | Gap |
 | Scripting from Python, C# or C | Yes | Partly |
 
 ### Production, CI and labs
@@ -521,7 +526,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 | Isolated targets (mains or motor control) | No | Gap |
 | Survive wiring and power mistakes | Partly | Exists |
 
-### Beyond what J-Link does
+### Beyond the usual debug probe
 
 | Scenario | Hardware | Software |
 |---|---|---|
