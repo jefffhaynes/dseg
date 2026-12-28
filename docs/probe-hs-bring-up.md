@@ -2,9 +2,9 @@
 
 A checklist for the first probe-hs boards: from a bare board to debugging an STM32N6570-DK through it. Each step
 says what should happen and what a failure points at, and later steps rely on the earlier ones, so work down the list
-and stop at the first step that fails. The firmware is in [`firmware/`](../firmware/); none of it has run on a board
-before this checklist, so expect to find bugs, and note what each board did in the [record](#record-for-each-board)
-at the end.
+and stop at the first step that fails. The firmware is in [`firmware/`](../firmware/). The first board has been through
+most of steps 3 to 5 and has debugged an nRF5340; note what each board did in the [record](#record-for-each-board) at
+the end.
 
 ## What you need
 
@@ -98,7 +98,16 @@ and copy `probe-hs-boot.bin` and `probe-hs.bin` into `firmware/pi-funprog/`.
   ./flash.sh -r readback.bin 0x08000000 $(stat -c %s probe-hs-boot.bin) && cmp readback.bin probe-hs-boot.bin
   ```
 
-  The `-b` lets the chip run afterwards. Note how long the write took: the Pi's speed hasn't been measured yet.
+  The `-b` lets the chip run afterwards. From a Raspberry Pi 4 the write took 4 seconds.
+
+Two things look like faults later on, and are not:
+
+- **`./flash.sh -i` reports "Read protection: enabled" after the first update over USB.** `minichlink` says that for write
+  protection, too, which the bootloader has just given itself. The chip is readable as long as the `USER/RDPR` line ends in
+  `5aa5`. Don't "remove" the protection with `./flash.sh -p`: that erases the chip.
+- **Reading a running application back gives zeros after about 2 seconds.** Its watchdog resets the chip while the
+  programmer holds it. Read 12 KiB at a time with `-b` at the end, and wait 11 seconds between reads: the bootloader takes
+  three restarts within 10 seconds each for a failing application.
 
 ### With a WCH-LinkE instead
 
@@ -263,6 +272,8 @@ Nothing on the target headers yet.
   | 18 MHz | normal | up to 46 ns: every 3.3 V target |
   | 36 MHz | normal | up to 18 ns: few |
   | 36 MHz | late | 10 to 32 ns: most 3.3 V targets |
+
+  On an nRF5340 at 1.8 V, 18 MHz works and 36 MHz doesn't, with either sampling point.
 - [ ] **A session through dseg.**
 
   ```sh
@@ -303,6 +314,10 @@ Nothing on the target headers yet.
 
 ## 7. Further checks (optional)
 
+- **A Nordic DK as the target.** Plug J2 into the DK's "Debug in" header (P18 on the nRF7002 DK), not "Debug out", and
+  switch the DK's own debugger off (SW6 there). It shares the SWD lines: with it on, 18 MHz read a wrong `DPIDR`,
+  `0xefa024ff` for `0x6ba02477`. Four bits were wrong, so the parity was right and nothing reported an error. The nRF54LM20
+  DK's "Debug in" (P11) can come without its header. These DKs have supplies of their own, so leave target power off.
 - **VCOM.** Open the probe's COM port at 115200 baud and connect a 3.3 V UART's TX to J3 pin 17 (VCOM RX) with a
   common ground and VTREF powered (from the target, or `probe-hs-check power on`): its bytes appear in the terminal.
   The probe's own transmit reaches the target (on TDI) only while a debugger holds an SWD session.
@@ -345,19 +360,19 @@ What the board, the firmware and the tools don't do yet, which shows up during b
 
 ## Record for each board
 
-| | Board 1 | Board 2 | Board 3 |
+| | Board 1 (Rev A, 2026-12-28) | Board 2 | Board 3 |
 |---|---|---|---|
-| Serial number | | | |
-| Current at first power, no firmware | | | |
-| +3V3 at TP4 | | | |
-| First programming (Pi or WCH-LinkE), time to write the bootloader | | | |
-| Bootloader: D1 on, enumerates at high speed | | | |
-| Application through DFU | | | |
-| Application enumerates, four functions | | | |
-| VTREF and nRESET read with nothing attached, and with the DK (probe-hs-check against the meter) | | | |
-| Target power: VTREF with no load, with 100 mA | | | |
+| Serial number | 61C8ABCDCB73BDDEE339E339 | | |
+| Current at first power, no firmware | not measured | | |
+| +3V3 at TP4 | not measured | | |
+| First programming (Pi or WCH-LinkE), time to write the bootloader | Pi 4, 4 s, read back identical | | |
+| Bootloader: D1 on, enumerates at high speed | yes, on Windows 11 | | |
+| Application through DFU | twice, 1.5 s each, with a script in place of dfu-util | | |
+| Application enumerates, four functions | yes, no driver to install | | |
+| VTREF and nRESET read with nothing attached, and with the DK (probe-hs-check against the meter) | 0.00 V and 0.00 V; not compared with a meter | | |
+| Target power: VTREF with no load, with 100 mA | 3.26 V; not tried with a load | | |
 | `DPIDR` on the DK: 0.56, 2.25, 9, 18 MHz, and 36 MHz with normal / late sampling | | | |
 | N6 bench at 1, 4.5 and 18 MHz: checks passed | | | |
 | SRAM throughput, write / read (and the ST-LINK's) | | | |
 | GDB session | | | |
-| Anything else | | | |
+| Anything else | nRF7002 DK (nRF5340, VTREF 1.80 V): `DPIDR` at 0.56, 2.25, 9 and 18 MHz, not at 36 MHz; 64 KiB flash reads identical at 1, 4, 9 and 18 MHz asked, 340 KiB/s at 18; halt, step, breakpoint, resume and RTT | | |

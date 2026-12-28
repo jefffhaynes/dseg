@@ -12,8 +12,9 @@ the code behind the [ESP32](https://github.com/monte-monte/funprog_esp32) and
 pseudo-terminal where it would normally open the programmer's USB serial port.
 
 **Status:** builds for 64-bit and 32-bit Raspberry Pi OS, and passes an end-to-end test against a simulated target
-(`make test`). It has not yet programmed a real chip. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md)
-has the order to bring up a new board in, starting with this.
+(`make test`). It has programmed the first probe-hs, from a Raspberry Pi 4 with Debian 13.
+[`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md) has the order to bring up a new board in, starting with
+this.
 
 ## Wiring
 
@@ -82,8 +83,9 @@ To check what's in flash afterwards:
 ./flash.sh -i      # chip type, flash size, read protection
 ```
 
-Speed isn't measured yet. Each GPIO operation is a system call of a microsecond or two, which puts the debug clock
-somewhere around 100 kHz; both images together (about 63 KiB) should take well under a minute.
+A Raspberry Pi 4 wrote the bootloader (18.5 KiB) in 4 seconds and read 64 KiB in 7. After the first update over USB, `-i`
+reports read protection although only write protection is on: see the
+[bring-up checklist](../../docs/probe-hs-bring-up.md#with-a-raspberry-pi).
 
 ### If it doesn't connect
 
@@ -92,8 +94,8 @@ somewhere around 100 kHz; both images together (about 63 KiB) should take well u
   `PI_FUNPROG_ARGS="--half-period-ns 5000"`.
 - `cannot open /dev/gpiochip0: Permission denied`: add your user to the `gpio` group and log in again.
 - `cannot claim GPIO line`: something else holds that pin; pick others with `--swdio`/`--swclk`.
-- Read protection enabled (`-i` reports it): `./flash.sh -p` removes it, which erases the flash, bootloader included.
-  Write both images again afterwards.
+- Read protection enabled (`-i` reports it, and the `USER/RDPR` line doesn't end in `5aa5`): `./flash.sh -p` removes it,
+  which erases the flash, bootloader included. Write both images again afterwards.
 - `pi-funprog` on its own (`./pi-funprog --help`) prints its pseudo-terminal and stays up for repeated `minichlink`
   runs.
 
