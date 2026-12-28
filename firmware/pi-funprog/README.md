@@ -94,8 +94,9 @@ reports read protection although only write protection is on: see the
   `PI_FUNPROG_ARGS="--half-period-ns 5000"`.
 - `cannot open /dev/gpiochip0: Permission denied`: add your user to the `gpio` group and log in again.
 - `cannot claim GPIO line`: something else holds that pin; pick others with `--swdio`/`--swclk`.
-- Read protection enabled (`-i` reports it, and the `USER/RDPR` line doesn't end in `5aa5`): `./flash.sh -p` removes it,
-  which erases the flash, bootloader included. Write both images again afterwards.
+- Read protection enabled (`-i` reports it, and the `USER/RDPR` line doesn't end in `5aa5`): `./flash.sh -p` can't
+  remove it, because `minichlink` doesn't support that on this chip. It takes a WCH-LinkE and `wlink unprotect`, which
+  erases the flash, bootloader included. Write both images again afterwards.
 - `pi-funprog` on its own (`./pi-funprog --help`) prints its pseudo-terminal and stays up for repeated `minichlink`
   runs.
 

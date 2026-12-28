@@ -89,8 +89,8 @@ and copy `probe-hs-boot.bin` and `probe-hs.bin` into `firmware/pi-funprog/`.
 
 - [ ] **The chip answers.** `./flash.sh -i` reports a CH32V30x, its flash size and whether read protection is on. If
   it finds no chip: check TP5 and that the probe is powered, then try a slower clock with
-  `PI_FUNPROG_ARGS="--half-period-ns 5000" ./flash.sh -i`. If read protection is on, `./flash.sh -p` removes it and
-  erases the flash.
+  `PI_FUNPROG_ARGS="--half-period-ns 5000" ./flash.sh -i`. If read protection is on, it takes a
+  WCH-LinkE to remove it: `wlink unprotect`, which erases the flash. `./flash.sh -p` only prints an error on this chip.
 - [ ] **The bootloader goes on and reads back.**
 
   ```sh
@@ -104,7 +104,7 @@ Two things look like faults later on, and are not:
 
 - **`./flash.sh -i` reports "Read protection: enabled" after the first update over USB.** `minichlink` says that for write
   protection, too, which the bootloader has just given itself. The chip is readable as long as the `USER/RDPR` line ends in
-  `5aa5`. Don't "remove" the protection with `./flash.sh -p`: that erases the chip.
+  `5aa5`, and there is nothing to remove.
 - **Reading a running application back gives zeros after about 2 seconds.** Its watchdog resets the chip while the
   programmer holds it. Read 12 KiB at a time with `-b` at the end, and wait 11 seconds between reads: the bootloader takes
   three restarts within 10 seconds each for a failing application.
@@ -159,8 +159,9 @@ no update has gone through over USB (see [Known gaps](#known-gaps)).
 - [ ] **First board only, and last on it: updates work with read protection on.** If the power fails just as the
   bootloader protects itself, the chip can end up read-protected. The manual says that the bootloader still gets to
   write flash then, and nobody has tried. Come back to this when all the other checks are done: set the protection with
-  `./flash.sh -P` or `wlink protect`, unplug the probe, plug it back in, and update it over USB once more. Taking the
-  protection off, with `./flash.sh -p` or `wlink unprotect`, erases the whole chip, so write both images again.
+  `wlink protect`, unplug the probe, plug it back in, and update it over USB once more. Taking the protection off, with
+  `wlink unprotect`, erases the whole chip, so write both images again. This takes a WCH-LinkE: `minichlink` can neither
+  set nor remove read protection on this chip, so `./flash.sh -P` and `-p` only print an error.
 
 ## 4. USB enumeration and the LEDs
 
