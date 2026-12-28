@@ -16,6 +16,7 @@
 #include "app/application.hpp"
 #include "simulator/jtag_target.hpp"
 #include "simulator/running_probe.hpp"
+#include "simulator/rvswd_port.hpp"
 #include "simulator/swd_target.hpp"
 #include "simulator/usb_host.hpp"
 
@@ -90,6 +91,35 @@ class CallbackChain final : public simulator::JtagTarget {
   Callbacks callbacks_;
 };
 
+/// A chip with an RVSWD port, whose debug module is on the other side of the interface.
+class CallbackModule final : public simulator::RvswdPort {
+ public:
+  struct Callbacks {
+    void* context;
+    std::uint32_t (*read_register)(void* context, std::uint8_t address);
+    void (*write_register)(void* context, std::uint8_t address, std::uint32_t value);
+    /// The probe pulled the target's nRESET low (1) or let go of it (0).
+    void (*reset_changed)(void* context, int asserted);
+  };
+
+  explicit CallbackModule(const Callbacks& callbacks) : callbacks_{callbacks} {}
+
+  void reset_changed(bool asserted) override {
+    callbacks_.reset_changed(callbacks_.context, static_cast<int>(asserted));
+  }
+
+ private:
+  std::uint32_t read_register(std::uint8_t address) override {
+    return callbacks_.read_register(callbacks_.context, address);
+  }
+
+  void write_register(std::uint8_t address, std::uint32_t value) override {
+    callbacks_.write_register(callbacks_.context, address, value);
+  }
+
+  Callbacks callbacks_;
+};
+
 struct SimulatedProbe {
   explicit SimulatedProbe(const CallbackTarget::Callbacks& callbacks)
       : target{std::in_place_type<CallbackTarget>, callbacks},
@@ -99,6 +129,11 @@ struct SimulatedProbe {
   explicit SimulatedProbe(const CallbackChain::Callbacks& callbacks)
       : target{std::in_place_type<CallbackChain>, callbacks},
         probe{&std::get<CallbackChain>(target)} {
+    plug_in();
+  }
+  explicit SimulatedProbe(const CallbackModule::Callbacks& callbacks)
+      : target{std::in_place_type<CallbackModule>, callbacks},
+        probe{&std::get<CallbackModule>(target)} {
     plug_in();
   }
 
@@ -133,7 +168,7 @@ struct SimulatedProbe {
     }
   }
 
-  std::variant<CallbackTarget, CallbackChain> target;
+  std::variant<CallbackTarget, CallbackChain, CallbackModule> target;
   simulator::RunningProbe probe;
   simulator::UsbHost host{probe.model};
   app::Application application{probe.unique_id(), {}};
@@ -149,6 +184,10 @@ SimulatedProbe* probe_create(CallbackTarget::Callbacks target) {
 }
 
 SimulatedProbe* probe_create_jtag(CallbackChain::Callbacks target) {
+  return std::make_unique<SimulatedProbe>(target).release();
+}
+
+SimulatedProbe* probe_create_rvswd(CallbackModule::Callbacks target) {
   return std::make_unique<SimulatedProbe>(target).release();
 }
 
