@@ -11,8 +11,9 @@ the end.
 - A Rev A board and a USB-C data cable.
 - For first programming, one of:
   - a Raspberry Pi with the 40-pin header (any model from the Pi 1 to the Pi 5) running Raspberry Pi OS, three
-    jumper wires and a way to touch the test pads (short soldered wires, or pogo pins), or
-  - a WCH-LinkE in its RISC-V mode, with [`wlink`](https://github.com/ch32-rs/wlink).
+    jumper wires and a way to touch the test pads (short soldered wires, or pogo pins),
+  - a WCH-LinkE in its RISC-V mode, with [`wlink`](https://github.com/ch32-rs/wlink), or
+  - another probe-hs that works, and four wires.
 - A multimeter, and ideally an inline USB-C power meter.
 - The STM32N6570-DK, and a cable to its MIPI20 debug connector CN10 (see [step 6](#6-first-debug-of-the-n6-dk)).
 - On the PC: this repository built (`cargo build --release` at the root), and CMake 3.25 and Ninja for the firmware.
@@ -90,7 +91,8 @@ and copy `probe-hs-boot.bin` and `probe-hs.bin` into `firmware/pi-funprog/`.
 - [ ] **The chip answers.** `./flash.sh -i` reports a CH32V30x, its flash size and whether read protection is on. If
   it finds no chip: check TP5 and that the probe is powered, then try a slower clock with
   `PI_FUNPROG_ARGS="--half-period-ns 5000" ./flash.sh -i`. If read protection is on, it takes a
-  WCH-LinkE to remove it: `wlink unprotect`, which erases the flash. `./flash.sh -p` only prints an error on this chip.
+  WCH-LinkE to remove it (`wlink unprotect`) or [another probe-hs](#protection), and erases the flash. `./flash.sh -p`
+  only prints an error on this chip.
 - [ ] **The bootloader goes on and reads back.**
 
   ```sh
@@ -117,6 +119,57 @@ Then:
 ```sh
 wlink flash --address 0x08000000 probe-hs-boot.bin
 ```
+
+### With another probe-hs
+
+**Not tried on a board yet.** It works from dseg through the probe's firmware to a simulated CH32V305.
+
+The probe that does the programming needs firmware with RVSWD, so [update it](#the-application-goes-on) first; dseg says
+so if it's too old. Wire it to the new board, with both unplugged:
+
+| Working probe, J2 (10-pin) | Signal | New board |
+|---|---|---|
+| pin 1 | VTREF | TP4 |
+| pin 2 | SWDIO | TP1 |
+| pin 3 | GND | TP5 |
+| pin 4 | SWCLK | TP2 |
+
+Keep the wires short, under about 20 cm. Then plug both into USB. The new board has to run from its own USB port: TP4
+only tells the probe what voltage to use on the wires, so **leave the probe's target power off**, as it is after plugging
+in. TP3 (NRST) stays unconnected.
+
+```sh
+dseg call session.open '{"chip": "CH32V305"}'
+dseg call flash.program '{"image": "probe-hs-boot.bin", "base_address": "0x08000000"}'
+```
+
+The server reads the file, so give its full path if the server wasn't started where the file is. In Windows PowerShell
+5.1, pass the parameters [on standard input](getting-started.md#from-the-command-line).
+
+- [ ] **The chip answers.** `session.open` names a CH32V305GBU6. If nothing answers, check TP5 and that the new board
+  has power, then open the session again with `"speed_khz": 200`.
+- [ ] **The bootloader goes on.** `flash.program` says "verified", and the bootloader then runs. The rest of this step
+  is the same as after the other programmers. To put the application on through the pads, too, repeat the command with
+  `probe-hs.bin` and `0x08008000`.
+- [ ] **The session is closed** before the wires come off: `dseg call session.close`.
+
+Once the new board has its application, it is a probe as well, and `session.open` has to be told which of the two to
+use: `"probe": "probe:hs-<serial>"`, as `dseg call probe.list` shows them.
+
+#### Protection
+
+The chip's option bytes hold its read and write protection. dseg writes them like flash, from a file:
+
+| To | Bytes in the file | `base_address` |
+|---|---|---|
+| turn read protection on | `00 FF` | `0x1FFFF800` |
+| turn read protection off, which **erases the whole chip** | `A5 5A` | `0x1FFFF800` |
+| turn write protection off everywhere | `FF 00 FF 00 FF 00 FF 00` | `0x1FFFF808` |
+
+`printf '\xA5\x5A' > unprotect.bin` makes such a file, or in PowerShell
+`[IO.File]::WriteAllBytes("$PWD\unprotect.bin", [byte[]](0xA5, 0x5A))`. `flash.program` then asks for a confirmation:
+run the `dseg confirm cfm:N` that it names, and repeat the command with `"_meta": {"confirmation": "cfm:N"}` among its
+parameters. Unplug the board and plug it back in afterwards, because the chip reads its option bytes when it starts.
 
 ### The bootloader runs
 
@@ -153,15 +206,17 @@ sudo dfu-util -d 1209:0002 -D probe-hs.bin
   [firmware README](../firmware/probe/README.md#the-bootloader) says how to write both images again.
 
 If the DFU download fails, put the application on through the pads instead, and come back to DFU later:
-`./flash.sh -w probe-hs.bin 0x08008000 -b`, or `wlink flash --address 0x08008000 probe-hs.bin`. That works as long as
-no update has gone through over USB (see [Known gaps](#known-gaps)).
+`./flash.sh -w probe-hs.bin 0x08008000 -b`, `wlink flash --address 0x08008000 probe-hs.bin`, or `flash.program` with
+`"base_address": "0x08008000"` through another probe-hs. That works as long as no update has gone through over USB (see
+[Known gaps](#known-gaps)).
 
 - [ ] **First board only, and last on it: updates work with read protection on.** If the power fails just as the
   bootloader protects itself, the chip can end up read-protected. The manual says that the bootloader still gets to
   write flash then, and nobody has tried. Come back to this when all the other checks are done: set the protection with
   `wlink protect`, unplug the probe, plug it back in, and update it over USB once more. Taking the protection off, with
-  `wlink unprotect`, erases the whole chip, so write both images again. This takes a WCH-LinkE: `minichlink` can neither
-  set nor remove read protection on this chip, so `./flash.sh -P` and `-p` only print an error.
+  `wlink unprotect`, erases the whole chip, so write both images again. This takes a WCH-LinkE or
+  [another probe-hs](#protection): `minichlink` can neither set nor remove read protection on this chip, so
+  `./flash.sh -P` and `-p` only print an error.
 
 ## 4. USB enumeration and the LEDs
 
@@ -366,7 +421,7 @@ What the board, the firmware and the tools don't do yet, which shows up during b
 | Serial number | 61C8ABCDCB73BDDEE339E339 | | |
 | Current at first power, no firmware | not measured | | |
 | +3V3 at TP4 | not measured | | |
-| First programming (Pi or WCH-LinkE), time to write the bootloader | Pi 4, 4 s, read back identical | | |
+| First programming (Pi, WCH-LinkE or another probe-hs), time to write the bootloader | Pi 4, 4 s, read back identical | | |
 | Bootloader: D1 on, enumerates at high speed | yes, on Windows 11 | | |
 | Application through DFU | twice, 1.5 s each, with a script in place of dfu-util | | |
 | Application enumerates, four functions | yes, no driver to install | | |

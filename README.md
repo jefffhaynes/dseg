@@ -34,8 +34,8 @@ schematic and PCB editor.
   bootloader for updates.
 - **A host engine in Rust** that drives CMSIS-DAP v2 probes and ST-LINK/V2 and V3: ADIv5
   and ADIv6, Cortex-M run control, breakpoints, watchpoints and fault diagnosis, and flash
-  programming for STM32F4, nRF52 and RP2040, plus any other Cortex-M chip by name through
-  its vendor's CMSIS-Pack.
+  programming for STM32F4, nRF52, RP2040 and the CH32V305 of probe-hs itself, plus any other
+  Cortex-M chip by name through its vendor's CMSIS-Pack.
 - **RTT tools** (`dseg rtt`): every channel at once, decoded (text, defmt, COBS, CBOR),
   timestamped, recorded, searchable and plotted, across resets.
 - **One API for people and agents**, served by a debug server (`dseg daemon`) that shares
@@ -76,10 +76,10 @@ The board is a [Waffle EDA](https://github.com/YutingXu/waffle-eda) project. The
 from 3D models we draw ourselves ([`tools/models3d`](hardware/probe-hs/tools/models3d/)),
 each from the maker's drawing or the package's standard outline.
 
-A new board gets its first firmware through its test pads, from a WCH-LinkE or from a
-Raspberry Pi's GPIO pins with [`pi-funprog`](firmware/pi-funprog/); after that it updates
-itself over USB. [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md) is the checklist
-for the first boards.
+A new board gets its first firmware through its test pads, from a WCH-LinkE, from a
+Raspberry Pi's GPIO pins with [`pi-funprog`](firmware/pi-funprog/), or from another probe-hs,
+which hasn't been tried on boards yet; after that it updates itself over USB.
+[docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md) is the checklist for the first boards.
 
 ### The case
 
@@ -102,7 +102,7 @@ The project is built in layers. Each one talks only to the layers next to it.
 | 1. Probe hardware | The physical probes, probe-hs and probe-lite, and the target adapter: target connectors, level shifting, target power and sensing, USB. | [`hardware/`](hardware/) |
 | 2. Probe firmware | Runs on probe-hs. Drives SWD/JTAG, SWO, the virtual COM port and target power, and serves CMSIS-DAP v2 and the native wire protocol over high-speed USB. A USB DFU bootloader updates it. | [`firmware/`](firmware/) |
 | 3. Host-to-probe protocol | Framed, batched requests and responses between host and probe. This crate is the host's side; the firmware has its own in C++, and tests run the two against each other. | [`crates/dseg-proto`](crates/dseg-proto) |
-| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and one more commercial probe family (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
+| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and one more commercial probe family (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040, CH32V305; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
 | 4b. Engine | Owns every probe of a process and shares each attached target between any number of clients: async sessions, a cached state snapshot, halt/reset events, and a guard on irreversible writes. Every client (API, MCP, CLI, RTT) builds on it. | [`crates/dseg-engine`](crates/dseg-engine) |
 | 4c. RTT | Real-time transfer (RTT) on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
 | 4d. Bench | Runs the same reads and flashes through the engine and through the probe-rs command line tool (never linked) on a real board, reports differences and timings, and records each engine session so the test suite replays it without the board. | [`crates/dseg-bench`](crates/dseg-bench) |
@@ -287,8 +287,10 @@ a person can always take control from an agent, and the agent is told who has it
 ### Chips
 
 STM32F4, nRF52 and RP2040 chips are detected and flashed by code of our own, and STM32N6
-chips are detected and load programs into SRAM. Any other Cortex-M chip works by name from its vendor's CMSIS-Pack, the device family pack that
-Keil MDK, `cpackget` and pyOCD use: the engine reads the chip's memory map from the pack,
+chips are detected and load programs into SRAM. The CH32V305, which is probe-hs's own MCU, can
+be flashed through a probe-hs once it is named (`{"chip": "CH32V305"}`), because WCH's two-wire
+debug port isn't SWD. Any other Cortex-M chip works by name from its vendor's CMSIS-Pack, the
+device family pack that Keil MDK, `cpackget` and pyOCD use: the engine reads the chip's memory map from the pack,
 and runs the pack's own flash algorithms (FLM files) on the target to program it. Packs
 installed in the CMSIS pack root (`$CMSIS_PACK_ROOT`, or `%LOCALAPPDATA%\Arm\Packs` on
 Windows and `~/.cache/arm/packs` elsewhere) are found by themselves; `--pack` adds a
@@ -440,9 +442,9 @@ Early, and mostly tested against the simulator.
   running. The CMSIS-DAP v2 backend has run on the first probe-hs with an nRF5340, up to
   18 MHz SWD: attaching to a running core, memory reads, halt, step, a breakpoint, resume and
   RTT. `dseg list` enumerates real USB devices.
-- **Written, not yet run on hardware:** every flash driver (STM32F4, nRF52, RP2040 and
-  CMSIS-Pack flash algorithms). They are tested against the simulator, as are the debug
-  server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
+- **Written, not yet run on hardware:** every flash driver (STM32F4, nRF52, RP2040,
+  CH32V305 and CMSIS-Pack flash algorithms). They are tested against the simulator, as are
+  the debug server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
   backtraces and variables on a simulated STM32F4 running real firmware.
 - **probe-hs:** the first Rev A board runs its firmware and bootloader and works as a probe;
   Rev B, which fixes its target-power interlock, is designed. `cargo run -p dseg-core
@@ -451,7 +453,7 @@ Early, and mostly tested against the simulator.
 
 ## Support matrix
 
-What the project covers, as of 20 December 2026, for 46 reasons people reach for a debug probe. The hardware, probe-hs Rev A with the [target adapter](hardware/target-adapter/), serves 43 of 46 scenarios, 35 fully. The software covers 29, 8 fully and 21 in part, with 3 more planned, mostly against the simulator: on boards, the STM32N6 bench has run through the DK's on-board ST-LINK, and the first probe-hs has debugged an nRF5340 with the firmware in [`firmware/`](firmware/). [docs/support-matrix.md](docs/support-matrix.md) says what each row takes.
+What the project covers, as of 28 December 2026, for 46 reasons people reach for a debug probe. The hardware, probe-hs Rev A with the [target adapter](hardware/target-adapter/), serves 43 of 46 scenarios, 35 fully. The software covers 31, 8 fully and 23 in part, with 2 more planned, mostly against the simulator: on boards, the STM32N6 bench has run through the DK's on-board ST-LINK, and the first probe-hs has debugged an nRF5340 with the firmware in [`firmware/`](firmware/). [docs/support-matrix.md](docs/support-matrix.md) says what each row takes.
 
 - **Hardware.** Yes: the board has the signals and parts. Partly: it works with the limit the row names. No: it needs new hardware.
 - **Software.** Exists: written; host code is tested against the simulator, and probe firmware runs on the first board. Partly: some of the row is written. Planned: on the roadmap but not written. Gap: not planned yet.
@@ -533,7 +535,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 
 | Scenario | Hardware | Software |
 |---|---|---|
-| WCH's RISC-V chips (CH32V) | Yes | Gap |
+| WCH's RISC-V chips (CH32V) | Yes | Partly |
 | TI MSP430 over Spy-Bi-Wire | Yes | Gap |
 | Microchip AVR over UPDI | Partly | Gap |
 | SPI flash in circuit | Yes | Gap |

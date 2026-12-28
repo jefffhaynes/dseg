@@ -2,8 +2,9 @@
 
 probe-hs's CH32V305 has no reachable ROM bootloader (the QFN-28 ties BOOT0 low inside), so the first image has to go
 in through the debug pads, TP1 (SWDIO) and TP2 (SWCLK). WCH's debug protocol on those pads is its own two-wire
-RVSWD, not ARM SWD, so a CMSIS-DAP or J-Link probe can't do it. The usual tool is a WCH-LinkE; this directory does
-the same job with a Raspberry Pi's GPIO pins instead.
+RVSWD, not ARM SWD, so an ordinary CMSIS-DAP or J-Link probe can't do it. The usual tool is a WCH-LinkE; this directory
+does the same job with a Raspberry Pi's GPIO pins instead. Another probe-hs can do it too, as the
+[bring-up checklist](../../docs/probe-hs-bring-up.md#with-another-probe-hs) describes.
 
 It reuses [ch32fun](https://github.com/cnlohr/ch32fun)'s `minichlink` programmer and its "funprog" programmer core,
 the code behind the [ESP32](https://github.com/monte-monte/funprog_esp32) and
@@ -95,8 +96,9 @@ reports read protection although only write protection is on: see the
 - `cannot open /dev/gpiochip0: Permission denied`: add your user to the `gpio` group and log in again.
 - `cannot claim GPIO line`: something else holds that pin; pick others with `--swdio`/`--swclk`.
 - Read protection enabled (`-i` reports it, and the `USER/RDPR` line doesn't end in `5aa5`): `./flash.sh -p` can't
-  remove it, because `minichlink` doesn't support that on this chip. It takes a WCH-LinkE and `wlink unprotect`, which
-  erases the flash, bootloader included. Write both images again afterwards.
+  remove it, because `minichlink` doesn't support that on this chip. It takes a WCH-LinkE and `wlink unprotect`, or
+  [another probe-hs](../../docs/probe-hs-bring-up.md#protection), and erases the flash, bootloader included. Write both
+  images again afterwards.
 - `pi-funprog` on its own (`./pi-funprog --help`) prints its pseudo-terminal and stays up for repeated `minichlink`
   runs.
 

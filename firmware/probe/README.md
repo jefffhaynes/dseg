@@ -8,6 +8,7 @@ records what has been tried.
 | What it does | |
 |---|---|
 | SWD and JTAG | SWD up to 36 MHz and JTAG up to 18 MHz, down to 1 kHz |
+| RVSWD | the two-wire debug port of WCH's RISC-V chips, such as the probe's own, at about 1 MHz. It has only run in the simulator so far |
 | CMSIS-DAP v2 | every command but Manchester trace, over high-speed USB |
 | dseg's own protocol | everything that [`dseg-proto`](../../crates/dseg-proto) defines |
 | Trace (SWO) | up to 4.5 Mbit/s with UART encoding, through commands or on an endpoint of its own |
@@ -48,7 +49,8 @@ through the bootloader:
 dfu-util -d 1209:0001,1209:0002 -D build/chip/probe-hs.bin
 ```
 
-[`pi-funprog`](../pi-funprog/) programs a new board from a Raspberry Pi, and `wlink` does with a WCH-LinkE.
+[`pi-funprog`](../pi-funprog/) programs a new board from a Raspberry Pi, `wlink` does with a WCH-LinkE, and dseg does
+with [another probe-hs](../../docs/probe-hs-bring-up.md#with-another-probe-hs).
 
 ## Layout
 
@@ -60,7 +62,7 @@ Each directory may use the ones above it in this table, and none below.
 | `core/` | Small tools that know nothing of the hardware: packet readers and writers, and callbacks |
 | `chip/` | Drivers for the CH32V305, its start-up code and linker scripts |
 | `board/` | The pin map, what the probe drives when, and its USB identity |
-| `debug/` | SWD, JTAG, the debug session, trace capture, and the commands of CMSIS-DAP and of dseg's own protocol |
+| `debug/` | SWD, JTAG, RVSWD, the debug session, trace capture, and the commands of CMSIS-DAP and of dseg's own protocol |
 | `usb/` | Descriptors, one class for each interface, and the boundary with TinyUSB. What both images need is in `stack.*`, `device_description.hpp` and `descriptor_writer.hpp` |
 | `app/` | `main` and the loop that ties it together |
 | `boot/` | The bootloader, a program of its own. It uses `platform/`, `core/`, `chip/`, `board/`, and the shared part of `usb/` |
@@ -126,7 +128,9 @@ Two things to know when you write flash through the test pads:
   new one damaged. Load it once more over USB, or erase the chip first and write both images.
 - **The bootloader, once it is write-protected:** `wlink flash` lifts the protection by itself. On a Raspberry Pi,
   `./flash.sh -w +ff00 0x1ffff808 -b` in [`pi-funprog`](../pi-funprog/) should; that comes from reading `minichlink`'s
-  source and hasn't been tried. The next update over USB puts the protection back.
+  source and hasn't been tried. With another probe-hs, dseg refuses to touch protected flash and says which
+  [option bytes](../../docs/probe-hs-bring-up.md#protection) to write first. The next update over USB puts the
+  protection back.
 
 ## The simulator
 
@@ -159,7 +163,7 @@ mistakes in that reading. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-brin
 |---|---|
 | `tests/unit` | One class at a time, the whole firmware from its USB side, what Windows, a terminal and `dfu-util` ask it, and 20,000 random packets, with the address and undefined-behaviour sanitizers on |
 | `tests/boot` | The bootloader through resets, updates from a simulated USB host, and a power cut at every flash operation of an update |
-| `tests/end-to-end` | [`dseg-core`](../../crates/dseg-core) attaches to simulated chips through this firmware, reads and writes their memory at every clock, and programs flash, with CMSIS-DAP and with dseg's own protocol. Over JTAG it scans chains and debugs a RISC-V chip |
+| `tests/end-to-end` | [`dseg-core`](../../crates/dseg-core) attaches to simulated chips through this firmware, reads and writes their memory at every clock, and programs flash, with CMSIS-DAP and with dseg's own protocol. Over JTAG it scans chains and debugs a RISC-V chip, and over RVSWD it programs a CH32V305 |
 
 ## Adding a part
 
@@ -175,7 +179,7 @@ The application is one USB device with four functions: CMSIS-DAP v2, dseg's own 
 No system needs a driver for them. On Linux, dseg's [udev rules](../../packaging/linux/60-dseg.rules) let people use the
 probe without root.
 
-Beside the standard's commands, CMSIS-DAP has five of the probe's own. Their numbers are in the range that the standard
+Beside the standard's commands, CMSIS-DAP has seven of the probe's own. Their numbers are in the range that the standard
 leaves to vendors:
 
 | Command | What it does | Described in |
@@ -185,6 +189,8 @@ leaves to vendors:
 | `0x82` | restarts into the bootloader | `debug/dap.hpp` |
 | `0x83` | picks SWD's sampling point at 36 MHz | `debug/swd.hpp` |
 | `0x84` | says why the probe last restarted | `chip/fault_log.hpp` |
+| `0x85` | connects over RVSWD, as `DAP_Connect` does over SWD and JTAG | `debug/rvswd_commands.hpp` |
+| `0x86` | reads and writes registers of the target's debug module over RVSWD | `debug/rvswd_commands.hpp` |
 
 - **The blue LED** is on while the host says that it is connected (`DAP_HostStatus`). A probe without a debugger shows
   no light. The green one is on while the target's 3.3 V is switched on.
