@@ -9,7 +9,7 @@ Hardware means probe-hs Rev A as ordered, with the target adapter. Software mean
 
 ## Everyday Arm Cortex-M work
 
-This is J-Link's core market. The hardware covers all of it except VCOM receive on the 10-pin header. Our own tools flash, step, set breakpoints and watchpoints and read RTT on STM32F4, nRF52 and RP2040, and on any other Cortex-M chip whose vendor's CMSIS-Pack is at hand, from GDB and IDEs too through `dseg gdb`, but only against the simulator.
+This is what most people use a debug probe for. The hardware covers all of it except VCOM receive on the 10-pin header. Our own tools flash, step, set breakpoints and watchpoints and read RTT on STM32F4, nRF52 and RP2040, and on any other Cortex-M chip whose vendor's CMSIS-Pack is at hand, from GDB and IDEs too through `dseg gdb`, but only against the simulator.
 
 | Scenario | Hardware | Software | What it takes |
 |---|---|---|---|
@@ -24,11 +24,11 @@ This is J-Link's core market. The hardware covers all of it except VCOM receive 
 | Semihosting: target printf and file access through BKPT, used by on-target unit tests | Yes | Gap | The host would service BKPT 0xAB calls when the core halts. Until it does, resuming or stepping past one sets R0 to -1, so the firmware sees the call fail. |
 | Attach to a running board without resetting it, including low-power parts asleep | Yes | Partly | `session.open` attaches without halting by default, and the reset sense divider loads a target's reset pull-up by under 2 µA. Setting each family's debug-in-sleep bits isn't written. |
 | Targets from 1.2 V to 5 V | Yes | Partly | The translators cover 1.2 to 5.5 V. `session.open` takes an SWD clock; choosing it from VTREF, as the slower translator edges at 1.2 to 1.8 V need, is planned. |
-| Downloads near J-Link BASE's 1 MB/s for large images | Yes | Partly | Block transfers are written on the host and in the firmware. SWD at 18 MHz has room for 1.6 MB/s, and every pause between two words takes some of it. Nothing is measured until boards arrive. |
+| Downloads near 1 MB/s for large images | Yes | Partly | Block transfers are written on the host and in the firmware. SWD at 18 MHz has room for 1.6 MB/s, and every pause between two words takes some of it. Nothing is measured until boards arrive. |
 
 ## Stuck or locked chips
 
-This is where people reach for a J-Link to rescue a board. Connect under reset works, mass erase of unprotected flash works on two families, and per-family unlocking and host control of target power are still to come.
+This is where people reach for a debug probe to rescue a board. Connect under reset works, mass erase of unprotected flash works on two families, and per-family unlocking and host control of target power are still to come.
 
 | Scenario | Hardware | Software | What it takes |
 |---|---|---|---|
@@ -47,7 +47,7 @@ This is where people reach for a J-Link to rescue a board. Connect under reset w
 | Multi-core chips: STM32H745 and H755, nRF5340, PSoC 6, i.MX RT1170, STM32WL5 | Yes | Partly | A session holds both RP2040 cores, with run control for each. On chips a CMSIS-Pack describes, a session can open one core behind its own access port, named as in `STM32H745XIHx:CM4`. A session holding cores behind separate access ports together, and a GDB port per core, aren't written. |
 | Raspberry Pi RP2040 and RP2350, through the Pico's 3-pin debug connector | Yes | Partly | RP2040 works: multidrop TARGETSEL, the dormant wake-up, both cores, and flash through the boot ROM. The adapter's JST-SH has no VTREF pin, so the probe's 3.3 V target power feeds the translators, and the host can't switch that on yet. RP2350 isn't written. |
 | Infineon PSoC 4, 5LP and 6, which must be caught in a short window after reset | Yes | Gap | The acquire sequence has to run in the probe's firmware, because a USB round trip is too slow. |
-| TI CC13xx and CC26xx wireless MCUs, which debug through TI's ICEPick over 2-pin cJTAG or 4-pin JTAG, with no SWD | Yes | Gap | TMSC can use the bidirectional SWDIO line and TCKC the SWCLK line; 4-pin JTAG goes through the adapter's TI 14-pin, and the probe drives nTRST. Needs a cJTAG mode in firmware and ICEPick setup on the host. SEGGER [added cJTAG in 2018](https://www.segger.com/news/j-link-now-speaks-cjtag/). |
+| TI CC13xx and CC26xx wireless MCUs, which debug through TI's ICEPick over 2-pin cJTAG or 4-pin JTAG, with no SWD | Yes | Gap | TMSC can use the bidirectional SWDIO line and TCKC the SWCLK line; 4-pin JTAG goes through the adapter's TI 14-pin, and the probe drives nTRST. Needs a cJTAG mode in firmware and ICEPick setup on the host. |
 
 ## Other architectures and raw JTAG
 
@@ -69,7 +69,7 @@ People switch probes more readily when their IDE keeps working. The probe firmwa
 |---|---|---|---|
 | Keil MDK and IAR Embedded Workbench | Yes | Exists | The firmware is a CMSIS-DAP v2 probe whose product string contains “CMSIS-DAP”, with WinUSB descriptors, which is how both find probes. Untested with either. |
 | OpenOCD, pyOCD, probe-rs, Zephyr's west, PlatformIO and NXP's MCUXpresso | Yes | Exists | All speak CMSIS-DAP, and their chip support comes with them, including RP2040 multidrop and RISC-V over JTAG through OpenOCD. Untested until boards arrive. |
-| Vendor tools tied to J-Link: Nordic's nrfutil and nRF Connect for VS Code, Silicon Labs' Simplicity Commander, SEGGER's Ozone, SystemView and Embedded Studio | Yes | Gap | Out of reach without imitating J-Link, which we shouldn't do. Nordic staff say nrfutil assumes a J-Link and is untested with others ([DevZone](https://devzone.nordicsemi.com/f/nordic-q-a/103446/raspberry-pi-debug-probe-cmsis-dap-support-in-nrfutil)); [Simplicity Commander's connection options](https://docs.silabs.com/simplicity-commander/1.17.4/simplicity-commander-general-information/) are built around J-Link. Our answer is our own flash and erase flows (written for nRF52), a Zephyr west runner (not written) and our own viewers, which also drive a J-Link someone already owns through the engine's J-Link backend (run on a J-Link V11 with an nRF5340). |
+| Vendor tools tied to J-Link: Nordic's nrfutil and nRF Connect for VS Code, Silicon Labs' Simplicity Commander, SEGGER's Ozone, SystemView and Embedded Studio | Yes | Gap | These tools expect a J-Link, and our probes don't imitate one. Nordic staff say nrfutil assumes a J-Link and is untested with others ([DevZone](https://devzone.nordicsemi.com/f/nordic-q-a/103446/raspberry-pi-debug-probe-cmsis-dap-support-in-nrfutil)); [Simplicity Commander's connection options](https://docs.silabs.com/simplicity-commander/1.17.4/simplicity-commander-general-information/) are built around J-Link. dseg has its own flash and erase flows (written for nRF52) and viewers, and they work with a J-Link too, through the engine's J-Link backend (run on a J-Link V11 with an nRF5340). A Zephyr west runner isn't written. |
 | Scripting from Python, C# or C through a library | Yes | Partly | Any language can call the JSON-RPC API, which has a JSON schema for every method, or run `dseg call` with JSON output. The C ABI still only lists USB devices. A Python client is planned. |
 
 ## Production, CI and labs
@@ -78,10 +78,10 @@ Most of this is host software. The firmware already settles the details that are
 
 | Scenario | Hardware | Software | What it takes |
 |---|---|---|---|
-| Program boards on a production line, with serial numbers and a log | Partly | Partly | `flash.program` writes and verifies from scripts, and the journal logs each run. Serial numbers and per-unit data writes are planned as a production mode. There is no stand-alone mode like SEGGER's Flasher, because the probe has no storage. |
+| Program boards on a production line, with serial numbers and a log | Partly | Partly | `flash.program` writes and verifies from scripts, and the journal logs each run. Serial numbers and per-unit data writes are planned as a production mode. There is no stand-alone mode, because the probe has no storage. |
 | Several probes on one PC, as in a test farm | Yes | Exists | Each probe reports its MCU's unique ID as its USB serial number, and sessions pick probes by handle. The firmware uses pid.codes' test USB IDs, to be replaced by an allocated pair before boards ship. |
 | Headless Linux and Raspberry Pi hosts, macOS, and Windows without a driver install | Yes | Partly | The host uses nusb, which runs on Linux, macOS and Windows. The firmware has Microsoft OS 2.0 descriptors, so Windows binds WinUSB by itself. No udev rule ships for Linux, and macOS is untested. |
-| Remote debugging over the network, as with J-Link Remote Server or J-Link PRO's Ethernet | Partly | Planned | probe-hs has no Ethernet (a CH32V317 version is costed in its README). The API already runs over a WebSocket, on loopback only; remote use with TLS and per-user tokens is planned. |
+| Remote debugging over the network | Partly | Planned | probe-hs has no Ethernet (a CH32V317 version is costed in its README). The API already runs over a WebSocket, on loopback only; remote use with TLS and per-user tokens is planned. |
 | Hardware-in-the-loop tests in CI: flash, run, read pass or fail, power-cycle | Partly | Partly | `dseg rtt --until` and `--fail-on` give a CI step an exit status, and flashing and MCP work from scripts. A test runner with JUnit results is planned. Power cycling works only for boards the probe powers at 3.3 V, once the host can switch it. |
 
 ## Measurement and safety
@@ -94,17 +94,17 @@ These need hardware Rev A doesn't have. Current sensing stayed off Rev A because
 | Debug mains-powered or motor-control boards at a different ground potential | No | Gap | Isolation is costed in the probe-hs README (about $1.80 at 1,000) but not designed. Its delay slows the SWD round trip, so firmware must delay sampling to match. |
 | Survive mistakes: probe power switched into a self-powered 5 V board, ESD on the target pins | Partly | Exists | The firmware refuses to switch power on while VTREF is present and drops it within about 10 ms if VTREF leaves 3.0 to 3.5 V. On Rev A that is the only guard: its hardware interlock can't work, so a 5 V target that comes up while target power is on lifts the MCU's 3.3 V rail past its 4.0 V maximum until the firmware acts, and a short on VTREF browns the probe out. Rev B gives target power a regulator of its own, apart from the MCU's, with a load switch that blocks reverse current while off, so neither reaches the MCU's rail; a short loads only that regulator, which limits at about 1 A. The target lines have 22 Ω series resistors (220 Ω on TDI, 1 kΩ on nTRST) and the translators' ESD rating, with no TVS array. |
 
-## Beyond what J-Link does
+## Beyond the usual debug probe
 
-These are reasons to pick this probe over a J-Link. The AI rows work today against the simulator; the extra wire protocols aren't started.
+These go past what a debug probe usually does. The AI rows work today against the simulator; the extra wire protocols aren't started.
 
 | Scenario | Hardware | Software | What it takes |
 |---|---|---|---|
-| WCH's RISC-V chips (CH32V003, CH32V20x and V30x, CH32X035), including the probe's own MCU. SEGGER supports only WCH's Arm CH32F parts and [says it has no plans for CH32V](https://forum.segger.com/thread/9730-is-there-any-plan-for-supporting-wch-ch32v-risk-v-parts) | Yes | Gap | WCH documents the single-wire interface in its QingKe V2 debug manual, and open projects such as [PicoRVD](https://github.com/aappleby/picorvd) bit-bang it; behind it is a standard RISC-V Debug Module. The probe firmware doesn't speak it yet. pi-funprog, on the firmware branch, programs probe-hs's own CH32V305 from a Raspberry Pi's GPIO pins. |
+| WCH's RISC-V chips (CH32V003, CH32V20x and V30x, CH32X035), including the probe's own MCU | Yes | Gap | WCH documents the single-wire interface in its QingKe V2 debug manual, and open projects such as [PicoRVD](https://github.com/aappleby/picorvd) bit-bang it; behind it is a standard RISC-V Debug Module. The probe firmware doesn't speak it yet. pi-funprog, on the firmware branch, programs probe-hs's own CH32V305 from a Raspberry Pi's GPIO pins. |
 | TI MSP430 over 2-wire Spy-Bi-Wire, usually done with TI's MSP-FET | Yes | Gap | SBWTCK and SBWTDIO map onto SWCLK and SWDIO. A firmware protocol, plus the MSP430 JTAG instruction set on the host. |
 | Microchip AVR over UPDI: ATtiny 0, 1 and 2-series, AVR DA and DB | Partly | Gap | UPDI is a single-wire UART. No UART sits on the SWDIO pins, so firmware bit-bangs it with a timer at UPDI's lower speeds. |
-| Program SPI flash chips in circuit: firmware and BIOS chips, FPGA configuration flash, module flash | Yes | Gap | SPI2 already drives TCK, TDI and TDO, and TMS can be chip select. SEGGER offers this as J-Flash SPI. |
+| Program SPI flash chips in circuit: firmware and BIOS chips, FPGA configuration flash, module flash | Yes | Gap | SPI2 already drives TCK, TDI and TDO, and TMS can be chip select. |
 | STM8 over SWIM, usually done with an ST-LINK | Partly | Gap | Single wire with tight timing; firmware needs a timer on the SWDIO line. Low priority for an older family. |
 | Ask an AI agent why the board crashed: it halts the core, decodes the fault registers, unwinds the stack and names the source line | Yes | Exists | `fault.diagnose` decodes the fault registers, unwinds through the exception with DWARF CFI, names the faulting line and adds the last RTT lines. Checked on a simulated STM32F407 running real firmware. |
 | Let an agent run hardware-in-the-loop work: bisect a regression on the real board, check peripheral setup against SVD, watch RTT while it edits code | Yes | Partly | The MCP server gives an agent flashing, running until a breakpoint, RTT match or fault, RTT queries, variables and the journal, sharing the target with a person who can take control. Checking peripherals against SVD waits for SVD support. |
-| Change the probe itself: add a protocol, fix a bug, build your own board, use every feature commercially | Yes | Exists | Open firmware (running on the first board), CERN-OHL-P hardware and MIT or Apache-2.0 software, with no licence tiers. SEGGER's BASE and PLUS share hardware and differ only in the software licences sold with them. |
+| Change the probe itself: add a protocol, fix a bug, build your own board, use every feature commercially | Yes | Exists | Open firmware (running on the first board), CERN-OHL-P hardware and MIT or Apache-2.0 software, with no licence tiers. |

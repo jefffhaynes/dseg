@@ -1,10 +1,10 @@
 # probe-hs: a high-speed USB-C debug probe
 
-The next tier up from [probe-lite](../probe-lite/): a two-layer, 64 × 38 mm board aimed at what SEGGER's J-Link
-BASE and PLUS do. It has 480 Mbit/s USB, SWD and JTAG clocked from SPI at up to 18 MHz (36 MHz worth trying for SWD),
-SWO, a virtual COM port, and target I/O from 1.2 to 5.5 V. Parts cost about $2.51 at 1,000 boards and $4.51 for
-one. Every fitted part is on the top side, so JLCPCB can assemble it in one pass. Four M2 holes inside the
-outline hold it in a 3D-printed case, and a green LED shows when target power is on.
+The next tier up from [probe-lite](../probe-lite/): a two-layer, 64 × 38 mm board with 480 Mbit/s USB, SWD and
+JTAG clocked from SPI at up to 18 MHz (36 MHz worth trying for SWD), SWO, a virtual COM port, and target I/O
+from 1.2 to 5.5 V. Parts cost about $2.51 at 1,000 boards and $4.51 for one. Every fitted part is on the top
+side, so JLCPCB can assemble it in one pass. Four M2 holes inside the outline hold it in a 3D-printed case, and
+a green LED shows when target power is on.
 
 The design is a native Waffle EDA project: open `probe-hs.waffle` in Waffle 0.8.6 or later.
 
@@ -19,31 +19,24 @@ on (see [Target power](#target-power)). On Rev A, switch target power on only fo
 own. Rev B, the design in this folder now, gives target power its own regulator and a load switch instead, and
 changes nothing else. Its schematic passes Waffle's ERC, and the routed board passes Waffle's board check
 against JLCPCB's 2-layer rules with 0 errors (see [Checks](#checks)). Waffle's JLCPCB job makes the gerbers,
-drill, BOM and placement files (see [Ordering](#ordering)). An earlier pre-order review found and fixed a crystal
-footprint that put the crystal on the wrong pads, and the placement file's rotations, which differ from
-JLCPCB's footprints for 12 parts. The firmware is in [`firmware/probe`](../../firmware/probe/): it runs on a
-simulated board, but no real one has run it yet. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md) is the checklist
-for the first boards.
+drill, BOM and placement files (see [Ordering](#ordering)). An earlier pre-order review found and fixed a
+crystal footprint that put the crystal on the wrong pads, and the placement file's rotations, which differ from
+JLCPCB's footprints for 12 parts. The firmware is in [`firmware/probe`](../../firmware/probe/): it runs on the
+first Rev A board. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md) is the checklist for the first
+boards.
 
-## The target: J-Link BASE and PLUS
+## What it does
 
-SEGGER's figures for the J-Link BASE and PLUS (the two share the same hardware and differ in the software
-licences that come with them):
-
-| | J-Link BASE / PLUS | probe-hs |
-|---|---|---|
-| Host link | USB 2.0 high speed | USB 2.0 high speed (480 Mbit/s PHY in the MCU), USB-C |
-| Target interface clock | up to 15 MHz | SPI-driven SWD and JTAG: 18 MHz; SWD at 36 MHz to try on 3.3 V targets |
-| Download to RAM | up to 1 MB/s | not measured; 18 MHz SWD is enough for about 1 MB/s if firmware keeps the bus busy |
-| SWO | up to 30 MHz | UART (NRZ) up to 4.5 Mbit/s on USART1; Manchester by timer capture |
-| VCOM | yes | UART4, on TDI and a separate RX line (see [VCOM](#vcom)) |
-| Target voltage | 1.2 to 5 V | 1.2 to 5.5 V (74LVC1T45 on every line) |
-| Target power | 5 V on pin 19 of the 20-pin | 3.3 V on VTREF, switched, about 300 mA |
-| Connector | 20-pin 2.54 mm | J-Link's 20-pin 2.54 mm and Arm's 10-pin 1.27 mm Cortex Debug, both keyed box headers; the others through the [target adapter](../target-adapter/) |
-
-Source: SEGGER's J-Link model pages, such as the
-[J-Link Pro page](https://www.segger.com/products/debug-probes/j-link/models/j-link-pro/), which compares the
-models.
+| | |
+|---|---|
+| Host link | USB 2.0 high speed (480 Mbit/s PHY in the MCU), USB-C |
+| Target interface clock | SPI-driven SWD and JTAG: 18 MHz; SWD at 36 MHz to try on 3.3 V targets |
+| Download to RAM | not measured; 18 MHz SWD is enough for about 1 MB/s if firmware keeps the bus busy |
+| SWO | UART (NRZ) up to 4.5 Mbit/s on USART1; Manchester by timer capture |
+| VCOM | UART4, on TDI and a separate RX line (see [VCOM](#vcom)) |
+| Target voltage | 1.2 to 5.5 V (74LVC1T45 on every line) |
+| Target power | 3.3 V on VTREF, switched, about 300 mA |
+| Connectors | J-Link's 20-pin 2.54 mm and Arm's 10-pin 1.27 mm Cortex Debug, both keyed box headers; the others through the [target adapter](../target-adapter/) |
 
 ## What's on it
 
@@ -72,8 +65,8 @@ $0.99 at 1,000 and $1.71 for one at JLCPCB (LCSC C19100608, 19 December 2026, 7,
 second SPI (for JTAG) sit on pins the 28-pin package brings out.
 
 Two alternatives I looked at: the CH32V205 (192 MHz, high-speed USB) is newer and comes only in LQFP-48 and
-larger packages. The CH32V307 adds Ethernet and costs more. The CH32V317, with a 10/100 Ethernet PHY, is the one for a Pro-class probe
-(below).
+larger packages. The CH32V307 adds Ethernet and costs more. The CH32V317, with a 10/100 Ethernet PHY, is the one
+for a version with Ethernet (below).
 
 **The crystal.** High-speed USB needs a crystal (the internal oscillator isn't accurate enough). 12 MHz is a
 JLCPCB basic part, so it adds no loading fee. The MCU makes its 144 MHz system clock as 12 MHz × 12, and its
@@ -203,14 +196,12 @@ are worth it in volume, once their datasheets are checked: UMW's USBLC6-2SC6 (C2
 $0.16) and lingxingic's SN74LVC1T45DC (C22469932, $0.10 against Nexperia's $0.17, six a board). Check the second one's
 supply range: TI's part of that name starts at 1.65 V, which would rule out 1.2 V targets.
 
-## A J-Link Pro-class version (estimate only, not designed)
+## A version with Ethernet (estimate only, not designed)
 
-SEGGER's J-Link Pro adds Ethernet (10/100) to USB, and claims 4 MB/s downloads and a 50 MHz target interface
-([J-Link Pro page](https://www.segger.com/products/debug-probes/j-link/models/j-link-pro/)). The cheapest route I
-found is the same board with the CH32V305 swapped for a **CH32V317WCU6**: the same family and peripherals, plus
-an Ethernet MAC with a 10/100 PHY built in (QFN-68 8 × 8 mm). The datasheet's clock tree feeds the PHY's 60 MHz
-from the main crystal through PLL3 (12 MHz × 5), so it should need no second crystal; WCH's reference design
-would confirm that before a layout.
+The cheapest route I found to a probe with 10/100 Ethernet as well as USB is the same board with the CH32V305
+swapped for a **CH32V317WCU6**: the same family and peripherals, plus an Ethernet MAC with a 10/100 PHY built in
+(QFN-68 8 × 8 mm). The datasheet's clock tree feeds the PHY's 60 MHz from the main crystal through PLL3 (12 MHz
+× 5), so it should need no second crystal; WCH's reference design would confirm that before a layout.
 
 | Change from probe-hs | 1 board | 1,000 boards |
 |---|---|---|
@@ -223,16 +214,15 @@ The board grows to fit the RJ45 jack (about 16 × 21 mm). Ethernet's magnetics i
 
 Two options I did not cost in full:
 
-- **Galvanic isolation of the target side.** The J-Link Pro doesn't have it (SEGGER sells a separate isolator).
-  It would take two 4-channel 150 Mbit/s digital isolators, three channels one way and one back (Chipanalog
-  CA-IS3741HB, C3647120: $1.10 for one, $0.53 at 2,500), a 1 W isolated 5 V converter (B0505S-1WR3, C512048:
-  $0.67 for one, a through-hole module) and a second LDO: about $3.10 for one and roughly $1.80 at 1,000. Each
-  isolator adds its propagation delay in both directions, so an SWD read's round trip grows and the clock would
-  have to drop unless firmware delays its sampling to match.
-- **Power over Ethernet** (as on the J-Link Pro PoE): a PD controller and an isolated converter. I haven't priced
+- **Galvanic isolation of the target side.** It would take two 4-channel 150 Mbit/s digital isolators, three
+  channels one way and one back (Chipanalog CA-IS3741HB, C3647120: $1.10 for one, $0.53 at 2,500), a 1 W
+  isolated 5 V converter (B0505S-1WR3, C512048: $0.67 for one, a through-hole module) and a second LDO: about
+  $3.10 for one and roughly $1.80 at 1,000. Each isolator adds its propagation delay in both directions, so an
+  SWD read's round trip grows and the clock would have to drop unless firmware delays its sampling to match.
+- **Power over Ethernet**: a PD controller and an isolated converter. I haven't priced
   it.
 
-The 50 MHz figure is out of reach on this MCU family with SPI: the SPI divider gives 36 or 72 MHz, and 72 MHz is
+A 50 MHz target clock is out of reach on this MCU family with SPI: the SPI divider gives 36 or 72 MHz, and 72 MHz is
 past what the GPIOs (rated 50 MHz) and the translators can do reliably. 36 MHz SWD is the realistic ceiling.
 
 ## Firmware notes
