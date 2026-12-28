@@ -70,7 +70,7 @@ they give up:
 
 **What full speed gives up.** USB caps throughput at roughly what SWD delivers at 8 to 10 MHz, so a faster SWD
 clock doesn't speed up bulk memory reads or RAM downloads. Large downloads (RAM, external flash) run at well under
-1 MB/s, where J-Link-class probes do several MB/s; programming internal flash is usually limited by the target's
+1 MB/s, where high-speed probes can do several MB/s; programming internal flash is usually limited by the target's
 flash, not by USB. SWO is limited to what the USART takes (about 3 Mbit/s at 48 MHz, to be checked against the
 reference manual), well inside full speed. Each round trip that can't be batched costs about a millisecond, which
 matters for chatty work like single-stepping, polling a halted core, or RTT polling at a high rate.
