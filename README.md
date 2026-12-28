@@ -19,6 +19,9 @@ wrap or depend on existing debug stacks or vendor libraries. The exception is
 firmware, which builds on [ch32fun](https://github.com/cnlohr/ch32fun)'s MIT-licensed
 programmer code, fetched at build time.
 
+The boards are designed in [Waffle EDA](https://github.com/YutingXu/waffle-eda), an open
+schematic and PCB editor.
+
 ## What's here
 
 - **probe-hs**, our own high-speed debug probe: a 64 × 38 mm board with 480 Mbit/s USB-C,
@@ -69,7 +72,7 @@ design in full; in short:
 | Board | 64 × 38 mm, two layers, every fitted part on the top side so JLCPCB assembles it in one pass |
 | Parts | about $4.51 for one board and $2.51 each at 1,000 (Rev B), at JLCPCB's prices in December 2026 |
 
-The board is a Waffle EDA project. The renders on this page come from its board file and
+The board is a [Waffle EDA](https://github.com/YutingXu/waffle-eda) project. The renders on this page come from its board file and
 from 3D models we draw ourselves ([`tools/models3d`](hardware/probe-hs/tools/models3d/)),
 each from the maker's drawing or the package's standard outline.
 
