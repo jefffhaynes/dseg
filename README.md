@@ -4,7 +4,10 @@ dseg, the **Debug Server for Embedded Gear**, is an open, AI-first debug probe e
 probe hardware, probe firmware, a host-to-probe wire protocol, a Rust host core with a C
 ABI, and a command line and MCP surface that AI agents can drive as easily as people can.
 
-![probe-hs Rev A, rendered from its board file with the project's own 3D models](docs/images/probe-hs-3d.png)
+![The first probe-hs board, its blue LED lit, connected by ribbon cable to a Nordic nRF7002 DK, with a Raspberry Pi beside it](docs/images/probe-hs-photo.jpg)
+
+*The first probe-hs board (Rev A) debugging the nRF5340 on a Nordic nRF7002 DK. The Raspberry
+Pi on the left wrote its bootloader.*
 
 The command is `dseg`, and the crates, environment variables and C symbols share that
 prefix. The project is not related to the [DSEG](https://github.com/keshikan/DSEG)
@@ -20,7 +23,7 @@ programmer code, fetched at build time.
 
 - **probe-hs**, our own high-speed debug probe: a 64 × 38 mm board with 480 Mbit/s USB-C,
   SWD and JTAG, SWO, a virtual COM port and target I/O from 1.2 to 5.5 V, aimed at what
-  SEGGER's J-Link BASE does. Rev A is ordered from JLCPCB, and it has a 3D-printed case.
+  SEGGER's J-Link BASE does. The first Rev A board works, and it has a 3D-printed case.
   Rev B, designed, fixes Rev A's target-power protection.
   See [probe-hs](#probe-hs).
 - **Probe firmware** for it, in [`firmware/`](firmware/): CMSIS-DAP v2 and our native wire
@@ -48,7 +51,9 @@ simulated board, with no hardware.
 
 ## probe-hs
 
-![probe-hs Rev A from above, rendered from its board file](docs/images/probe-hs-top.png)
+| Rev A in 3D | From above |
+|---|---|
+| ![probe-hs Rev A, rendered from its board file with the project's own 3D models](docs/images/probe-hs-3d.png) | ![probe-hs Rev A from above, rendered from its board file](docs/images/probe-hs-top.png) |
 
 probe-hs is the project's own probe. [hardware/probe-hs](hardware/probe-hs/) has the
 design in full; in short:
