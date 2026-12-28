@@ -23,7 +23,7 @@ programmer code, fetched at build time.
 
 - **probe-hs**, our own high-speed debug probe: a 64 × 38 mm board with 480 Mbit/s USB-C,
   SWD and JTAG, SWO, a virtual COM port and target I/O from 1.2 to 5.5 V, aimed at what
-  SEGGER's J-Link BASE does. The first Rev A board works, and it has a 3D-printed case.
+  J-Link BASE does. The first Rev A board works, and it has a 3D-printed case.
   Rev B, designed, fixes Rev A's target-power protection.
   See [probe-hs](#probe-hs).
 - **Probe firmware** for it, in [`firmware/`](firmware/): CMSIS-DAP v2 and our native wire
@@ -99,9 +99,9 @@ The project is built in layers. Each one talks only to the layers next to it.
 | 1. Probe hardware | The physical probes, probe-hs and probe-lite, and the target adapter: target connectors, level shifting, target power and sensing, USB. | [`hardware/`](hardware/) |
 | 2. Probe firmware | Runs on probe-hs. Drives SWD/JTAG, SWO, the virtual COM port and target power, and serves CMSIS-DAP v2 and the native wire protocol over high-speed USB. A USB DFU bootloader updates it. | [`firmware/`](firmware/) |
 | 3. Host-to-probe protocol | Framed, batched requests and responses between host and probe. This crate is the host's side; the firmware has its own in C++, and tests run the two against each other. | [`crates/dseg-proto`](crates/dseg-proto) |
-| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and SEGGER J-Link (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
+| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and J-Link (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
 | 4b. Engine | Owns every probe of a process and shares each attached target between any number of clients: async sessions, a cached state snapshot, halt/reset events, and a guard on irreversible writes. Every client (API, MCP, CLI, RTT) builds on it. | [`crates/dseg-engine`](crates/dseg-engine) |
-| 4c. RTT | SEGGER RTT on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
+| 4c. RTT | Real-time transfer (RTT) on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
 | 4d. Bench | Runs the same reads and flashes through the engine and through the probe-rs command line tool (never linked) on a real board, reports differences and timings, and records each engine session so the test suite replays it without the board. | [`crates/dseg-bench`](crates/dseg-bench) |
 | 4e. Symbols | ELF and DWARF: functions, inlined frames, source lines, CFI unwinding, local and global variables, and C expressions over them. | [`crates/dseg-sym`](crates/dseg-sym) |
 | 5. The API | One typed, versioned API for every client: 49 methods over JSON-RPC, each with a JSON schema, a one-line summary in every answer, the target's state, suggested next calls, and errors that say how to recover. The debug server (`dseg daemon`) implements it on the engine and adds leases, confirmations for irreversible steps, a journal, events and idempotent retries. | [`crates/dseg-api`](crates/dseg-api), [`crates/dseg-server`](crates/dseg-server) |
@@ -377,7 +377,7 @@ session.
 ### The app
 
 `dseg app` opens the debugger's app in a window of its own. At its simplest it is a
-lightweight RTT viewer and flasher, in the spirit of SEGGER's RTT Viewer and J-Flash Lite:
+lightweight RTT viewer and flasher, in the spirit of J-Link's RTT Viewer and J-Flash Lite:
 
 - **Console**: every RTT channel live on one timeline, with search, filters, plots,
   halt-on triggers, input to the target, and logging to a file.
@@ -431,7 +431,7 @@ Early, and mostly tested against the simulator.
   to a running core, SRAM reads and writes, run control, breakpoints, loading firmware into
   SRAM, RTT both ways, `dseg rtt`, and `dseg gdb` with GDB 13.2 (`load`, `run`, breakpoints, a
   watchpoint, stepping, a fault and its diagnosis, and a detach that leaves the firmware
-  running). The J-Link backend, written from SEGGER's published USB protocol, has run on a
+  running). The J-Link backend, written from the published USB protocol, has run on a
   J-Link V11 with an nRF5340 at 1, 4 and 12 MHz SWD: listing, attaching to a running core,
   memory reads and writes, halt, step and resume, and a close that leaves the firmware
   running. `dseg list` enumerates real USB devices.
@@ -459,7 +459,7 @@ What the project covers, as of 20 December 2026, for 46 reasons people reach for
 | Flash and step from VS Code, Eclipse or GDB | Yes | Partly |
 | Breakpoints and watchpoints | Yes | Partly |
 | FPU, Helium and TrustZone registers (M33, M55, M85) | Yes | Partly |
-| Logging over RTT (SEGGER RTT, defmt, Zephyr) | Yes | Exists |
+| Logging over RTT (plain text, defmt, Zephyr) | Yes | Exists |
 | printf and PC sampling over SWO | Yes | Partly |
 | Serial console from the target's UART (VCOM) | Partly | Partly |
 | Watch and plot variables while running | Yes | Partly |
