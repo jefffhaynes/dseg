@@ -429,23 +429,24 @@ Early, and mostly tested against the simulator.
   running). The J-Link backend, written from SEGGER's published USB protocol, has run on a
   J-Link V11 with an nRF5340 at 1, 4 and 12 MHz SWD: listing, attaching to a running core,
   memory reads and writes, halt, step and resume, and a close that leaves the firmware
-  running. `dseg list` enumerates real USB devices.
-- **Written, not yet run on hardware:** the CMSIS-DAP v2 backend and every flash driver
-  (STM32F4, nRF52, RP2040 and CMSIS-Pack flash algorithms). They are tested against the
-  simulator, as are the debug server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to
-  end, including faults, backtraces and variables on a simulated STM32F4 running real
-  firmware.
-- **probe-hs:** Rev A is ordered; Rev B, which fixes its target-power interlock, is
-  designed. Rev A's firmware and bootloader build but haven't run on a
-  board yet; `cargo run -p dseg-core --example probe-hs-check` is the first check for a new
-  one (see [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md)).
+  running. The CMSIS-DAP v2 backend has run on the first probe-hs with an nRF5340, up to
+  18 MHz SWD: attaching to a running core, memory reads, halt, step, a breakpoint, resume and
+  RTT. `dseg list` enumerates real USB devices.
+- **Written, not yet run on hardware:** every flash driver (STM32F4, nRF52, RP2040 and
+  CMSIS-Pack flash algorithms). They are tested against the simulator, as are the debug
+  server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
+  backtraces and variables on a simulated STM32F4 running real firmware.
+- **probe-hs:** the first Rev A board runs its firmware and bootloader and works as a probe;
+  Rev B, which fixes its target-power interlock, is designed. `cargo run -p dseg-core
+  --example probe-hs-check` is the first check for a new board (see
+  [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md)).
 
 ## Support matrix
 
-What the project covers, as of 20 December 2026, for 46 reasons people reach for a debug probe. The hardware, probe-hs Rev A with the [target adapter](hardware/target-adapter/), serves 43 of 46 scenarios, 35 fully. The software covers 29, 8 fully and 21 in part, with 3 more planned, mostly against the simulator: only the STM32N6 bench has run on a board, through the DK's on-board ST-LINK, and the probe firmware in [`firmware/`](firmware/) builds but has not run on a board. [docs/support-matrix.md](docs/support-matrix.md) says what each row takes.
+What the project covers, as of 20 December 2026, for 46 reasons people reach for a debug probe. The hardware, probe-hs Rev A with the [target adapter](hardware/target-adapter/), serves 43 of 46 scenarios, 35 fully. The software covers 29, 8 fully and 21 in part, with 3 more planned, mostly against the simulator: on boards, the STM32N6 bench has run through the DK's on-board ST-LINK, and the first probe-hs has debugged an nRF5340 with the firmware in [`firmware/`](firmware/). [docs/support-matrix.md](docs/support-matrix.md) says what each row takes.
 
 - **Hardware.** Yes: the board has the signals and parts. Partly: it works with the limit the row names. No: it needs new hardware.
-- **Software.** Exists: written; host code is tested against the simulator, and probe firmware builds but hasn't run on a board. Partly: some of the row is written. Planned: on the roadmap but not written. Gap: not planned yet.
+- **Software.** Exists: written; host code is tested against the simulator, and probe firmware runs on the first board. Partly: some of the row is written. Planned: on the roadmap but not written. Gap: not planned yet.
 
 ### Everyday Arm Cortex-M work
 
