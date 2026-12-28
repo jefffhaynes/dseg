@@ -7,4 +7,4 @@
 
 A new board has no bootloader, so the first images go in through its test pads, with `pi-funprog` or a WCH-LinkE.
 [`docs/probe-hs-bring-up.md`](../docs/probe-hs-bring-up.md) is the checklist for a new board, from first programming to
-debugging a target through it. The first boards haven't arrived yet, so none of this has run on hardware.
+debugging a target through it. The first board has been programmed this way and has debugged an nRF5340.

@@ -1,9 +1,9 @@
 # probe-hs firmware
 
 The firmware of [probe-hs](../../hardware/probe-hs/): the application, which is the debug probe, and a bootloader that
-updates it over USB. Both are in C++, and [STYLE.md](STYLE.md) is how the code is written. **Neither has run on
-hardware:** the first boards haven't arrived. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md) is the
-checklist for them.
+updates it over USB. Both are in C++, and [STYLE.md](STYLE.md) is how the code is written. Both run on
+the first board. [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md) is the checklist for a new one, and
+records what has been tried.
 
 | What it does | |
 |---|---|

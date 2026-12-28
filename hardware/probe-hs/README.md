@@ -444,11 +444,11 @@ switch's loading fee (about $3) and its part, and drops Rev A's switch parts.
 
 ## Known limits
 
-- Not built or tested: Rev A is ordered, Rev B isn't.
+- Rev A works as a probe, on the first board. Rev B isn't built.
 - Rev A's target-power interlock doesn't work (see [Target power](#target-power)).
 - The USB pair isn't impedance-controlled (see Routing). It is short, which is what makes that tolerable at
   480 Mbit/s, but a 4-layer board would do it properly.
-- Download speed and the SWD clock ceiling depend on firmware that hasn't run on a board yet.
+- SWD reaches 18 MHz on a 1.8 V target, and not 36 MHz. A 3.3 V target and download speed are still to be measured.
 - No ROM bootloader by pin (see Firmware notes, rule 5).
 - VCOM RX is only on the 20-pin header (and the adapter's STDC14); on the 10-pin header it has to share the SWO pin.
 - Target power is 3.3 V only, about 300 mA, with no current limit beyond U10's, about 1 A, and the USB port's
