@@ -50,14 +50,18 @@ plating, no copper).
 
 ## Before ordering
 
-- **U10's pinout.** LCSC's TLV75733PDRVR in stock is listed under a second maker's part number
-  (TPTLV75733PDRVR). The footprint follows TI's DRV pinout: 1 OUT, 2 NC, 3 GND, 4 EN, 5 NC, 6 IN, exposed pad
-  GND. Check it against that maker's own datasheet, and the exposed pad (0.9 × 1.6 mm here) against TI's
-  DRV0006A land pattern.
+- **U10, checked against its maker's datasheet** (TECH PUBLIC, TPTLV757 series, read at LCSC as C55114419 on
+  28 December 2026). The top-view pinout is 1 OUT, 2 ADJ, 3 GND, 4 EN, 5 NC, 6 IN, the same places as TI's DRV
+  part and as this footprint. Pin 2 is "Output voltage adjust pin (NC when fixed output)" and TPTLV75733PDRVR is
+  the fixed 3.3 V part, so it stays open, as does pin 5 ("No Internal Connection"). EN takes -0.3 V to VIN
+  (absolute maximum 6.5 V), so tying it to VBUS is fine; the input range is 1.6 to 5.5 V. The datasheet draws the
+  exposed pad but gives it no function; it is on GND here, as on TI's part. Its application circuit shows
+  4.7 µF in and out: this board has 10 µF + 1 µF on VBUS and 22 µF + 1 µF on the output. The package is slightly
+  different from TI's: leads 0.30 to 0.40 mm wide and 0.28 to 0.38 mm long, exposed pad 1.30 × 0.80 mm. This
+  footprint's 0.3 × 0.725 mm lands and 1.6 × 0.9 mm pad still take it (lands 0.2 mm from the pad, paste on 83 %
+  of the part's pad), so it was left as it is.
 - **No paste** on the Tag-Connect and BOOT pads, which must stay flat: their land patterns have paste turned off.
   Check the paste layer in the gerbers.
-- **U10's pin 2.** The maker's EasyEDA symbol (LCSC C55114419) names pin 2 ADJ where TI's fixed part has NC. It
-  is open on this board, which is right if the fixed 3.3 V part leaves it unused; check that in the same datasheet.
 - **U10's rotation at JLCPCB.** JLCPCB's land pattern for C55114419 has the pins along the top and bottom (pin 1
   bottom left), where Waffle's has them down the sides, so its placement needs 270° more than Waffle's: 90° on
   this board. `tools/jlc_upload.py` adds it; check that JLCPCB's placement preview shows its pin-1 dot at the
