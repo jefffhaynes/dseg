@@ -198,12 +198,12 @@ pub struct TargetInfo {
     /// `RV32IMAC (unknown chip)`.
     pub chip: String,
     /// Family key, such as `nrf52`, when the chip was recognised; `riscv` for RISC-V
-    /// targets.
+    /// targets over JTAG.
     pub family: Option<String>,
     /// Silicon vendor, when the chip was recognised.
     pub vendor: Option<String>,
     /// `DPIDR` of the debug port; for a RISC-V target, the JTAG IDCODE of its debug
-    /// transport.
+    /// transport, or the chip ID of a CH32V305.
     pub dpidr: u32,
     /// The cores.
     pub cores: Vec<CoreInfo>,
@@ -211,6 +211,9 @@ pub struct TargetInfo {
     pub memory: Vec<MemoryRegion>,
     /// Ranges whose writes are irreversible.
     pub guarded: Vec<GuardedRange>,
+    /// Whether memory can be read and written while the cores run. Otherwise one of them has
+    /// to be halted for it.
+    pub background_memory: bool,
     /// Where the description came from when not from a built-in family, such as
     /// `CMSIS-Pack Keil.STM32L4xx_DFP 3.1.0`.
     pub source: Option<String>,

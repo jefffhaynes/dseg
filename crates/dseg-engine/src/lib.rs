@@ -58,6 +58,7 @@ mod context;
 mod engine;
 mod error;
 mod image;
+mod programming;
 mod riscv;
 mod session;
 mod types;
@@ -89,5 +90,11 @@ pub mod sim {
     /// [`Engine::add_riscv_simulator`](crate::Engine::add_riscv_simulator).
     pub mod riscv {
         pub use dseg_core::sim::riscv::{SharedModule, SimDebugModule, SimHart};
+    }
+
+    /// The memory and flash controller of a CH32V305, for
+    /// [`riscv::SimDebugModule::ch32v305`].
+    pub mod wch {
+        pub use dseg_core::sim::wch::Ch32V305Sim;
     }
 }

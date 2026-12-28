@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use dseg_api::{Api, ApiResult, Call, ClientInfo, ClientKind, ErrorKind};
 use dseg_engine::sim::riscv::{SimDebugModule, SimHart};
+use dseg_engine::sim::wch::Ch32V305Sim;
 use dseg_engine::sim::{SimChip, SimTarget, Stm32F4Sim};
 use dseg_engine::{Engine, EngineConfig};
 use dseg_server::sim::{Demo, Scenario};
@@ -1485,4 +1486,89 @@ async fn a_riscv_hart_shows_its_call_stack_and_locals() {
     .await
     .unwrap();
     assert_eq!(sim.module.lock().unwrap().hart(0).gprs[11], 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ch32v305_is_flashed_erased_and_protected() {
+    let engine = Engine::new(EngineConfig {
+        usb: false,
+        ..Default::default()
+    });
+    let sim = engine.add_riscv_simulator(SimDebugModule::ch32v305(Ch32V305Sim::new()));
+    let server = Server::new(
+        engine,
+        ServerConfig {
+            rtt: false,
+            ..Default::default()
+        },
+    );
+    let (agent, person) = (agent(), person());
+    call(&server, &agent, "session.open", json!({"chip": "CH32V305"}))
+        .await
+        .unwrap();
+    let chip = call(&server, &agent, "chip.info", json!({})).await.unwrap();
+    assert_eq!(chip["name"], "CH32V305GBU6", "{chip}");
+    assert_eq!(chip["debug"]["background_reads"], false, "{chip}");
+    let flash = |offset, len| sim.module.lock().unwrap().chip().flash(offset, len);
+
+    let dir = std::env::temp_dir().join(format!("dseg-server-ch32-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.display().to_string()
+    };
+    let pattern: Vec<u8> = (0..64u8).collect();
+    let flashed = call(
+        &server,
+        &agent,
+        "flash.program",
+        json!({"image": write("app.bin", &pattern), "base_address": "0x08008000"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(flashed["verified"], true, "{flashed}");
+    assert_eq!(flash(0x8000, 64), pattern);
+
+    let erased = call(
+        &server,
+        &agent,
+        "flash.erase",
+        json!({"address": "0x08008010", "length": 4}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(erased["verified"], true, "{erased}");
+    assert_eq!(flash(0x800F, 6), [0x0F, 0x39, 0xE3, 0x39, 0xE3, 0x14]);
+
+    // Read protection takes a person's consent.
+    let protect = json!({
+        "image": write("protect.bin", &[0x00, 0xFF]),
+        "base_address": "0x1ffff800",
+    });
+    let e = call(&server, &agent, "flash.program", protect.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::ConfirmationRequired, "{e:?}");
+    let handle = e.details.as_ref().unwrap()["confirmation"].clone();
+    call(
+        &server,
+        &person,
+        "confirm.grant",
+        json!({"confirmation": handle}),
+    )
+    .await
+    .unwrap();
+    let mut confirmed = protect;
+    confirmed["_meta"] = json!({"confirmation": handle});
+    call(&server, &agent, "flash.program", confirmed)
+        .await
+        .unwrap();
+    assert_eq!(sim.module.lock().unwrap().chip().options()[0], 0x00);
+    let e = call(&server, &agent, "flash.erase", json!({"all": true}))
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("read-protected"), "{e:?}");
+    assert_eq!(flash(0x8000, 4), pattern[..4]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -506,7 +506,7 @@ pub(crate) async fn chip(shared: Shared, _ctx: Ctx, p: ChipInfo) -> ApiResult<Re
     let debug = DebugFeatures {
         breakpoints: first.map_or(0, |c| c.breakpoints),
         watchpoints: first.map_or(0, |c| c.watchpoints),
-        background_reads: true,
+        background_reads: target.background_memory,
         swo,
     };
     let summary = format!(

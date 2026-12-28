@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
+use dseg_core::chips::ch32v305;
 use dseg_core::cmsis_dap::CmsisDap;
 use dseg_core::cmsis_dap::sim::DapSim;
 use dseg_core::jtag::JtagChain;
@@ -13,14 +14,17 @@ use dseg_core::proto::Wire;
 use dseg_core::recording::{Recorder, Recording, Replay};
 use dseg_core::riscv::DebugModule;
 use dseg_core::riscv::dmi::JtagDtm;
+use dseg_core::riscv::rvswd::Rvswd;
 use dseg_core::sim::jtag::SimChain;
 use dseg_core::sim::riscv::{SharedModule, SimDebugModule, SimDtm};
+use dseg_core::sim::wch::SimRvswd;
 use dseg_core::sim::{SharedSim, SimChip, SimTarget};
 use dseg_core::target::{self, AttachOptions, Target};
 use tokio::sync::{broadcast, oneshot};
 
 use crate::context::{Context, Machine};
 use crate::error::{Error, Result};
+use crate::riscv::{DebugPort, RiscvDebug};
 use crate::session::{Session, SessionInner};
 use crate::types::*;
 use crate::worker::{AttachSetup, BoxProbe, BoxTransport, Shared};
@@ -52,7 +56,7 @@ impl Default for EngineConfig {
 pub struct SessionOptions {
     /// Chip name to use instead of detection, such as `nRF52840` or `STM32L476RG`.
     ///
-    /// Names of the built-in families (STM32F4, STM32N6, nRF52, RP2040) use their
+    /// Names of the built-in families (STM32F4, STM32N6, nRF52, RP2040, CH32V305) use their
     /// hand-written support. Any other name is looked up in CMSIS-Packs: first those in
     /// [`packs`](Self::packs), then those installed in the CMSIS pack root
     /// ([`dseg_pack::pack_root`]). A device found in a pack listed in `packs` wins over a
@@ -61,6 +65,10 @@ pub struct SessionOptions {
     /// `riscv` (or `RISC-V`) opens a RISC-V target over JTAG instead: the Debug Module
     /// behind the first RISC-V debug transport on the scan chain, with each of its harts
     /// as a core. Its memory map is not known, and flash programming is not available.
+    ///
+    /// `CH32V305`, with or without the rest of the part number, opens that chip over RVSWD,
+    /// WCH's two-wire debug port, which takes a probe-hs. It has to be named: nothing on the
+    /// wire tells an RVSWD port from an SWD one that doesn't answer.
     pub chip: Option<String>,
     /// CMSIS-Packs to look the chip up in before the installed ones: `.pack` files,
     /// unpacked packs, `.pdsc` files, or directories of packs.
@@ -249,6 +257,9 @@ impl Engine {
     /// returns its handle. A session on it opens the RISC-V target without naming a
     /// chip. It is described as a chip named `Simulated RISC-V` with the module's RAM:
     /// 64 KiB at `0x8000_0000`, unless the test added more.
+    ///
+    /// The module of a CH32V305 ([`SimDebugModule::ch32v305`]) is behind a simulated
+    /// probe-hs instead, over RVSWD, and opens like the real chip, by its name.
     pub fn add_riscv_simulator(&self, module: SimDebugModule) -> RiscvSimulator {
         let mut registry = self.inner.registry();
         let id = ProbeId(format!("sim-{}", registry.next_simulator));
@@ -379,8 +390,15 @@ impl Engine {
                 let registry = self.inner.registry();
                 // Simulators speak CMSIS-DAP with full-speed packets, like a basic probe.
                 if let Some(module) = registry.riscv_simulators.get(&descriptor.id) {
-                    let dtm = SimDtm::with_module(Arc::clone(module), SIM_RISCV_IDCODE);
-                    Box::new(DapSim::new(SimChain::new(vec![Box::new(dtm)]), 64, 4))
+                    let shared = Arc::clone(module);
+                    if is_ch32v305(module) {
+                        let mut sim = DapSim::new(SimRvswd::with_module(shared), 512, 4);
+                        sim.vendor = "dseg";
+                        Box::new(sim)
+                    } else {
+                        let dtm = SimDtm::with_module(shared, SIM_RISCV_IDCODE);
+                        Box::new(DapSim::new(SimChain::new(vec![Box::new(dtm)]), 64, 4))
+                    }
                 } else {
                     let sim = registry
                         .simulators
@@ -453,7 +471,11 @@ impl Engine {
         let (simulated, riscv_simulator) = {
             let registry = self.inner.registry();
             let simulated = descriptor.kind == ProbeKind::Simulated;
-            let riscv = simulated && registry.riscv_simulators.contains_key(&descriptor.id);
+            let riscv = simulated
+                && registry
+                    .riscv_simulators
+                    .get(&descriptor.id)
+                    .is_some_and(|module| !is_ch32v305(module));
             let generic = simulated
                 && registry
                     .simulators
@@ -461,7 +483,12 @@ impl Engine {
                     .is_some_and(|sim| matches!(sim.lock().chip(), SimChip::Generic));
             (generic || riscv, riscv)
         };
-        let riscv = riscv_simulator || options.chip.as_deref().is_some_and(is_riscv);
+        let wiring = match options.chip.as_deref() {
+            _ if riscv_simulator => Wiring::RiscvJtag,
+            Some(chip) if is_riscv(chip) => Wiring::RiscvJtag,
+            Some(chip) if built_in_family(chip) == Some(CH32V305) => Wiring::Rvswd,
+            _ => Wiring::ArmSwd,
+        };
         let poll = match descriptor.kind {
             ProbeKind::Replay => None,
             _ if options.record.is_some() => None,
@@ -486,7 +513,7 @@ impl Engine {
         std::thread::Builder::new()
             .name(format!("dseg-session-{id}"))
             .spawn(move || {
-                let attached = attach(probe, simulated, riscv, &options);
+                let attached = attach(probe, simulated, wiring, &options);
                 let (machine, probe_info, info) = match attached {
                     Ok(v) => v,
                     Err(e) => {
@@ -547,12 +574,28 @@ impl Engine {
     }
 }
 
-/// Opens the target behind `probe` and describes it: the RISC-V target on its JTAG chain
-/// with `riscv`, the Arm one over SWD otherwise. Runs on the session thread.
+/// What to look for behind a probe, and over which wires.
+#[derive(Clone, Copy, Debug)]
+enum Wiring {
+    ArmSwd,
+    RiscvJtag,
+    /// A CH32V305.
+    Rvswd,
+}
+
+/// Whether a simulator is the module of a CH32V305.
+fn is_ch32v305(module: &SharedModule) -> bool {
+    module
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .is_ch32v305()
+}
+
+/// Opens the target behind `probe` and describes it. Runs on the session thread.
 fn attach(
     mut probe: BoxProbe,
     simulated: bool,
-    riscv: bool,
+    wiring: Wiring,
     options: &SessionOptions,
 ) -> Result<(Machine, ProbeInfo, TargetInfo)> {
     let raw = probe.info()?;
@@ -572,9 +615,16 @@ fn attach(
         },
         clock_hz: options.clock_hz,
     };
-    if riscv {
-        let (dm, info) = attach_riscv(probe, &probe_info, simulated, options)?;
-        return Ok((Machine::RiscV(dm), probe_info, info));
+    match wiring {
+        Wiring::ArmSwd => {}
+        Wiring::RiscvJtag => {
+            let (dm, info) = attach_riscv(probe, &probe_info, simulated, options)?;
+            return Ok((Machine::RiscV(dm, Vec::new()), probe_info, info));
+        }
+        Wiring::Rvswd => {
+            let (machine, info) = attach_ch32v305(probe, options)?;
+            return Ok((machine, probe_info, info));
+        }
     }
     let attach_options = AttachOptions {
         clock_hz: options.clock_hz,
@@ -623,7 +673,7 @@ fn attach_riscv(
     probe_info: &ProbeInfo,
     simulated: bool,
     options: &SessionOptions,
-) -> Result<(crate::riscv::RiscvDebug, TargetInfo)> {
+) -> Result<(RiscvDebug, TargetInfo)> {
     if !probe_info.capabilities.jtag {
         return Err(Error::Unsupported(
             "RISC-V targets are reached over JTAG, which this probe does not offer".into(),
@@ -637,20 +687,8 @@ fn attach_riscv(
     let scan = chain.scan_chain()?;
     let mut dtm = JtagDtm::find(chain, &scan)?;
     let idcode = dtm.idcode()?;
-    let dm = DebugModule::attach(dtm)?;
-    let cores = (0..dm.hart_count())
-        .map(|i| CoreInfo {
-            id: CoreId(i as u8),
-            name: format!("hart{i}"),
-            core_type: "RISC-V".into(),
-            arch: "riscv".into(),
-            cpuid: 0,
-            has_fpu: false,
-            breakpoints: 0,
-            watchpoints: 0,
-            registers: Vec::new(),
-        })
-        .collect();
+    let dm = DebugModule::attach(DebugPort::Jtag(dtm))?;
+    let cores = harts(&dm);
     let memory = if simulated {
         vec![MemoryRegion {
             name: "RAM".into(),
@@ -675,16 +713,62 @@ fn attach_riscv(
         cores,
         memory,
         guarded: Vec::new(),
+        background_memory: dm.has_system_bus(),
         source: None,
     };
     Ok((dm, info))
 }
 
-/// The CMSIS-Pack description of the chip named `chip`, unless a built-in family covers
-/// it; see [`SessionOptions::chip`].
+/// The harts of `dm`, described as far as that goes before they are examined.
+fn harts(dm: &RiscvDebug) -> Vec<CoreInfo> {
+    (0..dm.hart_count())
+        .map(|i| CoreInfo {
+            id: CoreId(i as u8),
+            name: format!("hart{i}"),
+            core_type: "RISC-V".into(),
+            arch: "riscv".into(),
+            cpuid: 0,
+            has_fpu: false,
+            breakpoints: 0,
+            watchpoints: 0,
+            registers: Vec::new(),
+        })
+        .collect()
+}
+
+/// Opens the Debug Module of the CH32V305 on `probe`'s RVSWD wires.
+fn attach_ch32v305(mut probe: BoxProbe, options: &SessionOptions) -> Result<(Machine, TargetInfo)> {
+    if let Some(hz) = options.clock_hz {
+        probe.set_clock(hz)?;
+    }
+    let mut port = Rvswd::new(probe)?;
+    let chip_id = port.chip_id()?;
+    let identity = ch32v305::identify(chip_id).ok_or_else(|| {
+        Error::Unsupported(format!(
+            "the chip with ID {chip_id:#010x} on RVSWD: it is not a CH32V305"
+        ))
+    })?;
+    let dm = DebugModule::attach(DebugPort::Rvswd(port))?;
+    let info = TargetInfo {
+        chip: identity.name,
+        family: identity.family,
+        vendor: identity.vendor,
+        dpidr: chip_id,
+        cores: harts(&dm),
+        memory: identity.memory.iter().map(memory_region).collect(),
+        guarded: identity.guarded.iter().map(guarded_range).collect(),
+        background_memory: dm.has_system_bus(),
+        source: identity.source,
+    };
+    Ok((Machine::RiscV(dm, identity.memory), info))
+}
+
+/// The family of the one chip that is reached over RVSWD.
+const CH32V305: &str = "CH32V305";
+
 /// The chip families the engine knows itself, as their names are written. Their chips need
 /// no CMSIS-Pack; every other chip named in [`SessionOptions::chip`] is looked up in packs.
-pub const BUILT_IN_FAMILIES: &[&str] = &["STM32F4", "STM32N6", "nRF52", "RP2040"];
+pub const BUILT_IN_FAMILIES: &[&str] = &["STM32F4", "STM32N6", "nRF52", "RP2040", CH32V305];
 
 /// The built-in family that the chip named `chip` belongs to, if any.
 pub fn built_in_family(chip: &str) -> Option<&'static str> {
@@ -695,6 +779,8 @@ pub fn built_in_family(chip: &str) -> Option<&'static str> {
         .find(|family| lower.starts_with(&family.to_ascii_lowercase()))
 }
 
+/// The CMSIS-Pack description of the chip named `chip`, unless a built-in family covers
+/// it; see [`SessionOptions::chip`].
 fn chip_definition(
     chip: Option<&str>,
     packs: &[PathBuf],
@@ -764,32 +850,33 @@ fn target_info(d: &target::TargetDescription) -> TargetInfo {
                     .collect(),
             })
             .collect(),
-        memory: d
-            .memory
-            .iter()
-            .map(|m| MemoryRegion {
-                name: m.name.clone(),
-                kind: match m.kind {
-                    target::MemoryKind::Ram => MemoryKind::Ram,
-                    target::MemoryKind::Flash => MemoryKind::Flash,
-                    target::MemoryKind::Rom => MemoryKind::Rom,
-                    target::MemoryKind::Peripheral => MemoryKind::Peripheral,
-                },
-                start: m.start,
-                size: m.size,
-                erase_size: m.erase_size,
-            })
-            .collect(),
-        guarded: d
-            .guarded
-            .iter()
-            .map(|g| GuardedRange {
-                start: g.start,
-                size: g.size,
-                what: g.what.clone(),
-                consequence: g.consequence.clone(),
-            })
-            .collect(),
+        memory: d.memory.iter().map(memory_region).collect(),
+        guarded: d.guarded.iter().map(guarded_range).collect(),
+        background_memory: true,
         source: d.source.clone(),
+    }
+}
+
+fn memory_region(m: &target::MemoryRegion) -> MemoryRegion {
+    MemoryRegion {
+        name: m.name.clone(),
+        kind: match m.kind {
+            target::MemoryKind::Ram => MemoryKind::Ram,
+            target::MemoryKind::Flash => MemoryKind::Flash,
+            target::MemoryKind::Rom => MemoryKind::Rom,
+            target::MemoryKind::Peripheral => MemoryKind::Peripheral,
+        },
+        start: m.start,
+        size: m.size,
+        erase_size: m.erase_size,
+    }
+}
+
+fn guarded_range(g: &target::GuardedRange) -> GuardedRange {
+    GuardedRange {
+        start: g.start,
+        size: g.size,
+        what: g.what.clone(),
+        consequence: g.consequence.clone(),
     }
 }

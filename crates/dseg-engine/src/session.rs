@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use dseg_core::chips::ch32v305;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::context::{Context, Job};
@@ -74,6 +75,18 @@ impl Session {
     /// The attached chip: cores, memory map and guarded ranges.
     pub fn target(&self) -> &TargetInfo {
         &self.inner.target
+    }
+
+    /// What `len` bytes of flash from `address` on read as once they are erased.
+    pub fn erased_flash(&self, address: u64, len: usize) -> Vec<u8> {
+        if self.target().family.as_deref() == Some(ch32v305::FAMILY) {
+            (address..)
+                .take(len)
+                .map(|at| ch32v305::erased(at as u32))
+                .collect()
+        } else {
+            vec![0xFF; len]
+        }
     }
 
     /// The last known state of every core, without talking to the probe.
@@ -356,7 +369,7 @@ impl Session {
     ///
     /// Fails with [`Error::Guarded`] if the image touches a guarded range not listed in
     /// [`FlashOptions::allow_guarded`], with [`Error::Unsupported`] for chips without a
-    /// flash driver (supported: STM32F4, nRF52, RP2040), and with [`Error::Flash`] when the
+    /// flash driver (supported: STM32F4, nRF52, RP2040, CH32V305), and with [`Error::Flash`] when the
     /// controller reports an error or the read-back differs.
     pub async fn flash(
         &self,
