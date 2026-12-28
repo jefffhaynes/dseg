@@ -1,0 +1,13 @@
+{"kind":"library","formatVersion":"2.0","id":"01a2be12-8226-7190-a032-c3440ad6e4a6","name":"Tag-Connect_TC2030-NL","requires":[]}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae418","order":"6","value":{"angle":0,"drill":0,"h":787000,"number":"1","shape":"round","w":787000,"x":-1270000,"y":635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae419","order":"C","value":{"angle":0,"drill":0,"h":787000,"number":"2","shape":"round","w":787000,"x":-1270000,"y":-635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41a","order":"I","value":{"angle":0,"drill":0,"h":787000,"number":"3","shape":"round","w":787000,"x":0,"y":635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41b","order":"O","value":{"angle":0,"drill":0,"h":787000,"number":"4","shape":"round","w":787000,"x":0,"y":-635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41c","order":"U","value":{"angle":0,"drill":0,"h":787000,"number":"5","shape":"round","w":787000,"x":1270000,"y":635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41d","order":"a","value":{"angle":0,"drill":0,"h":787000,"number":"6","shape":"round","w":787000,"x":1270000,"y":-635000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41e","order":"g","value":{"angle":0,"drill":991000,"h":991000,"number":"","plated":false,"shape":"round","w":991000,"x":-2540000,"y":0}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae41f","order":"m","value":{"angle":0,"drill":991000,"h":991000,"number":"","plated":false,"shape":"round","w":991000,"x":2540000,"y":1016000}}
+{"kind":"pad","id":"01a2be12-822b-73ba-8446-1d6018bae420","order":"s","value":{"angle":0,"drill":991000,"h":991000,"number":"","plated":false,"shape":"round","w":991000,"x":2540000,"y":-1016000}}
+{"kind":"shape","id":"01a2be12-822b-73ba-8446-1d6018bae421","order":"K","side":"footprint","value":{"kind":"path","closed":true,"layer":"Mechanical 15","points":[[-3500000,-2000000],[3500000,-2000000],[3500000,2000000],[-3500000,2000000]],"style":"courtyard","width":50000}}
+{"kind":"shape","id":"01a2be12-822b-73ba-8446-1d6018bae422","order":"e","side":"footprint","value":{"kind":"circle","r":150000,"style":"silk","width":300000,"x":-1270000,"y":1350000}}
+{"kind":"librarySettings","id":"01a2be12-822b-73ba-8446-1d6018bae423","value":{"category":"Footprints","footprint":{"height":0,"name":"Tag-Connect_TC2030-NL","pads":[],"shapes":[]},"prefix":"U","state":"draft","value":""}}

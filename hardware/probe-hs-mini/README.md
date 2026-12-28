@@ -1,0 +1,135 @@
+# probe-hs-mini: probe-hs Rev B on a 38 × 20 mm board
+
+The same probe as [probe-hs](../probe-hs/) Rev B (480 Mbit/s USB, SWD and JTAG from SPI, SWO, a virtual COM
+port, target I/O from 1.2 to 5.5 V and switched 3.3 V target power), squeezed onto a four-layer board about a
+third of Rev B's area: 38 × 20 mm against 64 × 38 mm. The 10-pin Cortex Debug header is centred on the right
+edge, the USB-C is flush with the left edge, and two M2 holes hold it in a case. "mini" is a working name.
+
+The design is a native Waffle EDA project: open `probe-hs-mini.waffle` in Waffle 0.8.8 or later.
+
+![The routed board's top side, rendered by Waffle](docs/board-top.png)
+
+![The bottom side, seen from below](docs/board-bottom.png)
+
+**Status: designed and routed, not ordered.** Nothing here has been built. See [Before ordering](#before-ordering)
+for what still needs a look.
+
+## What changed from Rev B
+
+| | Rev B | mini |
+|---|---|---|
+| Board | 64 × 38 mm, 2 layers | 38 × 20 mm, 4 layers: signals, GND plane, 3.3 V plane, signals (1.6 mm) |
+| Target connectors | 10-pin 1.27 mm Cortex Debug and 20-pin 2.54 mm J-Link | 10-pin only, centred on the right edge; 20-pin cables through the [target adapter](../target-adapter/) |
+| Translators | six 74LVC1T45GW | four: SWCLK/TCK, SWDIO/TMS, TDI (and VCOM TX), TDO/SWO. nTRST and VCOM RX went with the 20-pin header |
+| Probe supply | AMS1117-3.3, SOT-223 | Microne ME6211C33M5G-N, SOT-23-5, 500 mA (LCSC C82942) |
+| Target-power supply | AMS1117-3.3, SOT-223 | TLV75733P, 1 A, DFN-6 2 × 2 mm (U10, LCSC C55114419) |
+| First programming | five test pads | Tag-Connect TC2030-NL pads (TC1): bare pads, nothing fitted |
+| BOOT | tact switch | two bare pads on the bottom (JP1); short them while plugging in, for recovery only |
+| Mounting | four M2 holes | two M2 holes, at (12.2, 2.6) and (26.5, 17.4) |
+| Vias | 0.6 mm, 0.3 mm drill | 0.45 mm, 0.2 mm drill |
+| Parts | 72 fitted | 60 fitted (TC1 and JP1 are copper only) |
+
+Everything else is Rev B's circuit: the CH32V305GBU6, its 12 MHz crystal, the USBLC6-2SC6, the TPS22917 load
+switch and the green LED for target power, the reset FET, the sense dividers and the blue status LED.
+
+**Tag-Connect pads (TC1)** follow Tag-Connect's TC2030 Cortex pinout, so a TC2030-CTX-NL cable on a 10-pin
+programmer (a WCH-LinkE with a 10-pin adapter, or this probe) reaches the MCU's own debug port: 1 3.3 V, 2 SWDIO
+(PA13), 3 NRST, 4 SWCLK (PA14), 5 GND, 6 not connected. The three holes are the cable's alignment pins (no
+plating, no copper).
+
+## Firmware changes from Rev B
+
+- **VCOM RX** has no line of its own: receive on the SWO/TDO line (J2 pin 6) with USART1 RX on PA8 when SWO
+  isn't in use, as Rev B already does on its 10-pin header.
+- **PC11 and PD2** (Rev B's VCOM RX and nTRST) are not connected. Leave them as inputs with pull-downs, or
+  analog.
+- **BOOT** is still PC3 with its internal pull-up; only the switch became two pads.
+- Every other pin is as in Rev B's [pin table](../probe-hs/README.md#firmware-notes).
+
+## Before ordering
+
+- **U10's pinout.** LCSC's TLV75733PDRVR in stock is listed under a second maker's part number
+  (TPTLV75733PDRVR). The footprint follows TI's DRV pinout: 1 OUT, 2 NC, 3 GND, 4 EN, 5 NC, 6 IN, exposed pad
+  GND. Check it against that maker's own datasheet, and the exposed pad (0.9 × 1.6 mm here) against TI's
+  DRV0006A land pattern.
+- **No paste** on the Tag-Connect and BOOT pads, which must stay flat: their land patterns have paste turned off.
+  Check the paste layer in the gerbers.
+- **Vias** are 0.45 mm with a 0.2 mm drill, JLCPCB's multilayer minimums as their capabilities page gave them on
+  28 December 2026. JLCPCB has charged extra for small vias before, so check the price on the order page; if
+  0.2 mm costs more, the board needs another look at 0.3 mm.
+- **The project id** in `probe-hs-mini.waffle` is the same as Rev B's, because this project started as a copy of
+  Rev B's files (renamed in Waffle). Waffle is happy with it; give it a new id if both are ever opened in one
+  workspace.
+
+## The case
+
+The two holes are 2.2 mm, non-plated, each with a 2.5 mm keep-out circle with no copper on any layer and no part
+within 2.6 mm of the centre, room for an M2 screw head and washer or a heat-set insert boss.
+
+**USB-C in front of a case wall.** The receptacle (HRO TYPE-C-31-M-12) is flush with the board edge. USB-IF's
+guidance (Type-C Locking Connector Specification 1.0, Annex A) is that the surface a plug's moulding rests
+against may sit at most 6.5 mm in front of the receptacle's mating datum, 6.2 mm recommended; plugs have
+6.55 to 6.75 mm of metal shell in front of the moulding. The datum is about 4.85 mm behind the receptacle's
+front face in the Type-C specification's reference drawing (HRO's drawing doesn't give it), which puts a plug's
+moulding about 1.8 mm out from the board edge when it is fully home. So:
+
+- a wall up to about 1.3 mm thick, touching the receptacle, needs only a slot for the metal shell (the
+  receptacle mouth is 8.34 × 2.56 mm; print 9.0 × 3.2 mm or so, chamfered);
+- a thicker wall needs a pocket in its outside face for the moulding (the specification allows up to
+  12.35 × 6.5 mm; many cables are bigger, so 13.5 × 7.5 mm is safer) deep enough that its floor is no more than
+  about 1.3 mm from the receptacle.
+
+On a Rev B board (same receptacle, also flush) the gap between the receptacle face and a plugged-in cable's
+moulding gives the real figure for this part.
+
+## The Waffle project
+
+| File | What it holds |
+|---|---|
+| `probe-hs-mini.waffle` | the project manifest: open this in Waffle |
+| `Schematic.wsch` | Rev B's sheet, without the parts listed above, with the new regulators, TC1 and JP1 |
+| `Board layout.wpcb` | the board: outline, 4-layer stack-up, rules, every part placed and routed, the GND and 3.3 V planes |
+| `libraries/` | Rev B's library and the four new parts (ME6211C33M5G-N, TLV75733PDRVR, TC2030-NL, BOOT pads) |
+| `docs/` | Waffle's renders: `board-top.png`, `board-bottom.png` (seen from below) and `board-3v3-layer.png` (inner layer 2) |
+
+Rev B's unused library files (AMS1117-3.3, the tact switch, the test point, the 20-pin header, AO3401A, the PNP
+transistor, the 1 × 7 pin header), and first copies of the BOOT and Tag-Connect parts (`BOOT pads.wlib`,
+`BOOT-pads_2x1.0mm_P1.4mm.wlib`, `Tag-Connect_TC2030-NL.wlib`; the board uses `BOOT pads (2).wlib` and
+`Tag-Connect TC2030-NL.wlib`) are still in `libraries/` and can be deleted in Waffle.
+
+**New land patterns.** The SOT-23-5 (IPC SOT95P280X145-5N) and the DFN-6 (SON65P200X200X80-7N) come from Waffle's
+IPC-7351B wizard. The TC2030-NL pads follow Tag-Connect's drawing: six 0.79 mm pads at 1.27 mm pitch in two rows,
+one 0.99 mm hole on the pin-1 end and two on the other. The BOOT pads are two 1.0 mm round pads 1.4 mm apart.
+
+**Placement.** The four translators sit in one column at 2.7 mm pitch, from the top TDI, TDO, SWDIO and SWCLK,
+each with its two capacitors and two resistors in a row to its right, so their lines run
+straight across to J2. The MCU's series and pull resistors and the crystal sit a little away from its pins,
+leaving a ring for vias round it. Target power (U10, U11 and their capacitors) runs along the bottom edge.
+
+## Routing and checks
+
+**Routing.** 312 tracks and 141 vias (all 0.45 mm, 0.2 mm drill). Signals are 0.15 mm; GND and 3.3 V 0.2 to 0.4 mm
+(the short links from pads to plane vias are 0.4 mm); VBUS, VTREF and the target-power lines 0.3 mm. Most of it is on the top layer (about 290 mm of track) and the
+bottom (about 200 mm). Four short hops (SWDIO_B, TDI_A, VTREF and VTREF_SENSE, 17 mm together) run on the 3.3 V
+plane layer; the plane is still one piece and every 3.3 V via reaches it. Inner layer 1 is solid GND.
+
+Done by hand, through Waffle: the fan-out of the MCU's top, bottom and right sides (staggered vias, so its 0.4 mm
+pins could all get out), the USB pair from J1 through U2 to the MCU, and the joins into the round Tag-Connect
+pads. U2 was turned 180° to suit the pair, which crosses over once on the bottom layer
+near J1. J1's A1 and A12 ground pins go into the plated shell
+slots instead of vias, which sat too close to the slots. Both outer layers have a GND pour (0.2 mm clearance,
+0.3 mm from the edge, thermal reliefs, dead copper removed). Every ground pad also has its own track to a via
+into the GND plane.
+
+**Waffle's check: no errors.** What is left:
+
+| Warning | Count | Why it stays |
+|---|---|---|
+| Starved thermal relief | 29 | small GND pads where only one spoke of the outer pour reaches them; each has its own track to the GND plane |
+| Unrouted | 2 | U2's pins 1 to 6 and 3 to 4 are joined inside the part (ST's USBLC6-2 datasheet, page 1), so the USB lines run through it |
+| Symbol and footprint pins | 2 | J1 and Y1 carry Rev B's pin naming (J1's symbol pins by name, Y1's fourth pad unnamed); every pad still has its net |
+
+Two rules were added for this board: vias in U3's exposed pad are allowed (the five thermal vias of the maker's
+land pattern), and the top pour may leave a pad without spokes, since every such pad has its own via. Passive parts carry no silk names: at 1 mm, JLCPCB's smallest legible text, there
+isn't room for them between 0402 parts. The ICs, connectors and D2 keep theirs where Waffle found room (D1, TC1, U5, U7,
+U10 and U11 have none); Waffle's assembly drawing has every designator.

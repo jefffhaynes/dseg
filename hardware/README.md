@@ -7,6 +7,7 @@ first, then adapter boards for other target connectors.
 |---|---|
 | [`probe-lite/`](probe-lite/) | a low-cost USB-C probe: CH32X035 MCU, SWD/JTAG/SWO for 1.2 to 5.5 V targets, about $1.10 in parts at 1,000. Placed, not routed yet |
 | [`probe-hs/`](probe-hs/) | the next tier: CH32V305 MCU with 480 Mbit/s USB-C, SPI-driven SWD/JTAG, SWO, VCOM, nTRST, 1.2 to 5.5 V targets, keyed 10-pin Cortex and 20-pin J-Link headers, mounting holes for a case, about $2.28 in parts at 1,000. Quoted at $51.69 for five assembled at JLCPCB; the first Rev A board works |
+| [`probe-hs-mini/`](probe-hs-mini/) | probe-hs Rev B on a 38 × 20 mm four-layer board: the same circuit with the 10-pin Cortex header centred on the right edge, Tag-Connect pads for first programming and BOOT pads instead of a button; 20-pin cables through the target adapter. Routed with no errors in Waffle's check, not ordered |
 | [`target-adapter/`](target-adapter/) | a passive board on a 20-way ribbon from probe-hs: STM32 STDC14, TI 14-pin, Arm 20-pin 1.27 mm, Raspberry Pi 3-pin JST-SH and a labelled jumper row, about $0.89 in parts. Routed, not built yet |
 
 Each board is a Waffle project folder: open its `.waffle` file in Waffle. Waffle's working files (`.waffle/`
