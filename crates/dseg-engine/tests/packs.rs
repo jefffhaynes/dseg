@@ -106,7 +106,9 @@ async fn a_chip_no_pack_describes_is_refused_with_advice() {
         panic!("unexpected error: {err}");
     };
     assert!(
-        message.contains("not one of the built-in families (STM32F4, STM32N6, nRF52, RP2040)"),
+        message.contains(
+            "not one of the built-in families (STM32F4, STM32N6, nRF52, RP2040, CH32V305)"
+        ),
         "{message}"
     );
     assert!(message.contains("cpackget"), "{message}");

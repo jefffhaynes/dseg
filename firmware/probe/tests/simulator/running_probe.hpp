@@ -16,6 +16,7 @@ class RunningProbe {
  public:
   explicit RunningProbe(SwdTarget* target = nullptr) : model{target}, installed_{model} { start(); }
   explicit RunningProbe(JtagTarget* target) : model{target}, installed_{model} { start(); }
+  explicit RunningProbe(RvswdTarget* target) : model{target}, installed_{model} { start(); }
 
   ProbeModel model;
 

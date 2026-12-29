@@ -18,12 +18,13 @@
 #include "debug/jtag.hpp"
 #include "debug/jtag_chain.hpp"
 #include "debug/pin_set.hpp"
+#include "debug/rvswd.hpp"
 #include "debug/swd.hpp"
 #include "debug/transfer.hpp"
 
 namespace dseg::debug {
 
-enum class Wire : std::uint8_t { None, Swd, Jtag };
+enum class Wire : std::uint8_t { None, Swd, Jtag, Rvswd };
 
 /// What to do about answers that say "not yet".
 struct RetryOptions {
@@ -120,6 +121,11 @@ class Session {
   /// See `Jtag::read_idcode`. Nothing if there is no JTAG session, either.
   [[nodiscard]] std::optional<std::uint32_t> read_idcode();
 
+  /// Reads or writes a register of a RISC-V debug module. See `Rvswd`. `NoResponse` if there is no
+  /// RVSWD session.
+  [[nodiscard]] Answer read_module(std::uint8_t address);
+  [[nodiscard]] Ack write_module(std::uint8_t address, std::uint32_t value);
+
   /// One access, repeated while the target answers WAIT. If it is a posted read, the value
   /// belongs to the posted read before it.
   [[nodiscard]] Answer access(Request request, std::uint32_t data = 0);
@@ -136,7 +142,7 @@ class Session {
   SwdOptions swd_options_;
   RetryOptions retries_;
   JtagChain chain_;
-  std::variant<std::monostate, Swd, Jtag> wire_;
+  std::variant<std::monostate, Swd, Jtag, Rvswd> wire_;
 };
 
 /// Runs operations in order, and hides from the host that reads are posted: every read returns

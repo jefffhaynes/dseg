@@ -3,9 +3,10 @@
 //!
 //! [`Firmware`] is the whole C++ firmware, from the USB packets down to the chip's registers, on
 //! a simulated probe (`tests/simulator`). The pins of that probe are wired to [`SwdWire`], a
-//! debug port that follows the SWD protocol clock by clock, with a simulated chip behind it, or
-//! to a [`SimChain`] of JTAG devices. So a test sees what a user would: our debugger, the
-//! packets, the firmware, its timing at the pins, and a target.
+//! debug port that follows the SWD protocol clock by clock, with a simulated chip behind it, to
+//! a [`SimChain`] of JTAG devices, or to the RVSWD port of a [`SharedModule`]. So a test sees
+//! what a user would: our debugger, the packets, the firmware, its timing at the pins, and a
+//! target.
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -14,6 +15,7 @@ use std::ptr::NonNull;
 use dseg_core::cmsis_dap::DapTransport;
 use dseg_core::sim::SharedSim;
 use dseg_core::sim::jtag::SimChain;
+use dseg_core::sim::riscv::SharedModule;
 use dseg_core::swd::sim::SwdWire;
 use dseg_core::{Error, Probe, Result, Transport};
 
@@ -47,9 +49,19 @@ struct ChainCallbacks {
     reset_changed: unsafe extern "C" fn(*mut c_void, c_int),
 }
 
+/// `CallbackModule::Callbacks` in `bridge.cpp`.
+#[repr(C)]
+struct ModuleCallbacks {
+    context: *mut c_void,
+    read_register: unsafe extern "C" fn(*mut c_void, u8) -> u32,
+    write_register: unsafe extern "C" fn(*mut c_void, u8, u32),
+    reset_changed: unsafe extern "C" fn(*mut c_void, c_int),
+}
+
 unsafe extern "C" {
     fn probe_create(target: Callbacks) -> *mut SimulatedProbe;
     fn probe_create_jtag(target: ChainCallbacks) -> *mut SimulatedProbe;
+    fn probe_create_rvswd(target: ModuleCallbacks) -> *mut SimulatedProbe;
     fn probe_destroy(probe: *mut SimulatedProbe);
     fn probe_exchange(
         probe: *mut SimulatedProbe,
@@ -130,8 +142,36 @@ unsafe extern "C" fn chain_reset_changed(context: *mut c_void, asserted: c_int) 
     let _ = chain.set_reset(asserted != 0);
 }
 
-/// The firmware on a simulated probe, connected to a simulated target: a [`Wire`] or a
-/// [`SimChain`].
+/// # Safety
+///
+/// As for [`clock_rose`], with a [`SharedModule`] as the target.
+unsafe extern "C" fn module_read(context: *mut c_void, address: u8) -> u32 {
+    // SAFETY: the caller's promise.
+    let module = unsafe { &*context.cast::<SharedModule>() };
+    let value = module.lock().unwrap().dmi_read(address.into());
+    value.unwrap_or(0)
+}
+
+/// # Safety
+///
+/// As for [`module_read`].
+unsafe extern "C" fn module_write(context: *mut c_void, address: u8, value: u32) {
+    // SAFETY: the caller's promise.
+    let module = unsafe { &*context.cast::<SharedModule>() };
+    module.lock().unwrap().dmi_write(address.into(), value);
+}
+
+/// # Safety
+///
+/// As for [`module_read`].
+unsafe extern "C" fn module_reset_changed(context: *mut c_void, asserted: c_int) {
+    // SAFETY: the caller's promise.
+    let module = unsafe { &*context.cast::<SharedModule>() };
+    module.lock().unwrap().set_reset_line(asserted != 0);
+}
+
+/// The firmware on a simulated probe, connected to a simulated target: a [`Wire`], a
+/// [`SimChain`] or a [`SharedModule`].
 #[derive(Debug)]
 pub struct Firmware<T = Wire> {
     probe: NonNull<SimulatedProbe>,
@@ -169,6 +209,23 @@ impl Firmware<SimChain> {
                 clock_rose: chain_clock_rose,
                 data_out: chain_data_out,
                 reset_changed: chain_reset_changed,
+            })
+        };
+        Self::connected(probe, target)
+    }
+}
+
+impl Firmware<SharedModule> {
+    /// A probe that has just started, with the RVSWD port of `module` on its cable.
+    pub fn on_rvswd(module: SharedModule) -> Self {
+        let target = NonNull::from(Box::leak(Box::new(module)));
+        // SAFETY: as in `new`.
+        let probe = unsafe {
+            probe_create_rvswd(ModuleCallbacks {
+                context: target.as_ptr().cast(),
+                read_register: module_read,
+                write_register: module_write,
+                reset_changed: module_reset_changed,
             })
         };
         Self::connected(probe, target)
@@ -231,8 +288,8 @@ impl<T> Firmware<T> {
 
 impl<T> Drop for Firmware<T> {
     fn drop(&mut self) {
-        // SAFETY: both came from `new` or `on_chain`, and nothing uses them after this. The probe goes first,
-        // because it lets go of the target's lines as it goes.
+        // SAFETY: both came from one of the constructors, and nothing uses them after this. The
+        // probe goes first, because it lets go of the target's lines as it goes.
         unsafe {
             probe_destroy(self.probe.as_ptr());
             drop(Box::from_raw(self.target.as_ptr()));

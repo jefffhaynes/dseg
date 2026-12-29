@@ -35,6 +35,12 @@ pub mod dm {
     pub const HALTSUM0: u32 = 0x40;
 }
 
+/// `abstractauto` fields.
+pub mod abstractauto {
+    /// Every access to `data0` repeats the last command.
+    pub const DATA0: u32 = 1 << 0;
+}
+
 /// `dmcontrol` fields.
 pub mod dmcontrol {
     /// Asks the selected harts to halt.
@@ -305,7 +311,10 @@ pub mod inst {
     pub const FENCE_I: u32 = 0x0000_100F;
 
     const LOAD: u32 = 0x03;
+    const OP_IMM: u32 = 0x13;
     const STORE: u32 = 0x23;
+    const LUI: u32 = 0x37;
+    const BRANCH: u32 = 0x63;
     const SYSTEM: u32 = 0x73;
 
     /// A load of `bytes` (1, 2, 4 or 8) from `0(base)` into `rd`, zero-extended where the
@@ -325,6 +334,42 @@ pub mod inst {
     pub fn store(src: u8, base: u8, bytes: usize) -> u32 {
         let funct3 = bytes.trailing_zeros() & 0x3;
         (u32::from(src) << 20) | (u32::from(base) << 15) | (funct3 << 12) | STORE
+    }
+
+    /// `lw rd, offset(base)`, with `offset` from -2048 to 2047.
+    pub fn load_word(rd: u8, base: u8, offset: i32) -> u32 {
+        immediate(offset) | load(rd, base, 4, 32)
+    }
+
+    /// `addi rd, rs, value`, with `value` from -2048 to 2047.
+    pub fn addi(rd: u8, rs: u8, value: i32) -> u32 {
+        immediate(value) | (u32::from(rs) << 15) | (u32::from(rd) << 7) | OP_IMM
+    }
+
+    /// `andi rd, rs, mask`, with `mask` from -2048 to 2047.
+    pub fn andi(rd: u8, rs: u8, mask: i32) -> u32 {
+        addi(rd, rs, mask) | (7 << 12)
+    }
+
+    /// `lui rd, value >> 12`: loads `value`, whose low 12 bits must be 0.
+    pub fn lui(rd: u8, value: u32) -> u32 {
+        (value & 0xFFFF_F000) | (u32::from(rd) << 7) | LUI
+    }
+
+    /// `bne rs, x0, offset`: jumps by `offset` bytes, from -4096 to 4094, unless `rs` is 0.
+    pub fn bnez(rs: u8, offset: i32) -> u32 {
+        let offset = offset as u32;
+        ((offset >> 12 & 1) << 31)
+            | ((offset >> 5 & 0x3F) << 25)
+            | (u32::from(rs) << 15)
+            | (1 << 12)
+            | ((offset >> 1 & 0xF) << 8)
+            | ((offset >> 11 & 1) << 7)
+            | BRANCH
+    }
+
+    fn immediate(value: i32) -> u32 {
+        (value as u32) << 20
     }
 
     /// `csrrs rd, csr, x0`: reads a CSR.

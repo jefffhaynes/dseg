@@ -1,5 +1,7 @@
 //! Target memory access.
 
+use std::time::{Duration, Instant};
+
 use crate::{Error, Result};
 
 /// Access to target memory in 8-, 16- and 32-bit units.
@@ -17,6 +19,19 @@ pub trait MemoryAccess {
 
     /// Writes consecutive words starting at the word-aligned `address`.
     fn write_block_u32(&mut self, address: u64, data: &[u32]) -> Result<()>;
+
+    /// Writes consecutive words starting at the word-aligned `address`, waiting after each
+    /// until the word at `status` has none of the bits `busy` set. For the page buffers of
+    /// flash controllers that take one word at a time.
+    fn write_block_u32_waiting(
+        &mut self,
+        address: u64,
+        data: &[u32],
+        status: u64,
+        busy: u32,
+    ) -> Result<()> {
+        write_waiting(self, address, data, status, busy)
+    }
 
     /// Reads consecutive halfwords starting at the halfword-aligned `address`.
     fn read_block_u16(&mut self, _address: u64, _out: &mut [u16]) -> Result<()> {
@@ -112,6 +127,27 @@ pub trait MemoryAccess {
     }
 }
 
+/// [`MemoryAccess::write_block_u32_waiting`] with an access for each word and each look at
+/// `status`.
+pub(crate) fn write_waiting<M: MemoryAccess + ?Sized>(
+    mem: &mut M,
+    address: u64,
+    data: &[u32],
+    status: u64,
+    busy: u32,
+) -> Result<()> {
+    for (i, &word) in data.iter().enumerate() {
+        mem.write_u32(address + 4 * i as u64, word)?;
+        let start = Instant::now();
+        while mem.read_u32(status)? & busy != 0 {
+            if start.elapsed() > Duration::from_millis(100) {
+                return Err(Error::Timeout("the target to take a word written to it"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Splits `len` bytes at `address` into an unaligned head, a word-aligned body whose length
 /// is a multiple of four, and a tail.
 fn split_aligned(address: u64, len: usize) -> (usize, usize, usize) {
@@ -147,6 +183,16 @@ impl<M: MemoryAccess + ?Sized> MemoryAccess for &mut M {
 
     fn write_block_u32(&mut self, address: u64, data: &[u32]) -> Result<()> {
         (**self).write_block_u32(address, data)
+    }
+
+    fn write_block_u32_waiting(
+        &mut self,
+        address: u64,
+        data: &[u32],
+        status: u64,
+        busy: u32,
+    ) -> Result<()> {
+        (**self).write_block_u32_waiting(address, data, status, busy)
     }
 
     fn read_block_u16(&mut self, address: u64, out: &mut [u16]) -> Result<()> {

@@ -60,16 +60,17 @@ enum Payload {
 }
 
 impl Payload {
-    fn data(&self) -> ApiResult<engine::FlashImage> {
+    fn data(&self, session: &engine::Session) -> ApiResult<engine::FlashImage> {
         Ok(match self {
             Payload::Elf(image) => image.flash_image()?,
             Payload::File { data, .. } => data.clone(),
             Payload::Erase(None) => engine::FlashImage::default(),
             // Programming erased bytes over a range erases its sectors and writes back
             // what lies outside the range, which is an erase of exactly the range.
-            Payload::Erase(Some((address, len))) => {
-                engine::FlashImage::from_bin(*address, vec![0xFF; *len as usize])
-            }
+            Payload::Erase(Some((address, len))) => engine::FlashImage::from_bin(
+                *address,
+                session.erased_flash(*address, *len as usize),
+            ),
         })
     }
 
@@ -139,7 +140,7 @@ async fn flash(
     allow_guarded: Vec<engine::GuardedRange>,
     job: Arc<crate::jobs::Job>,
 ) -> ApiResult<serde_json::Value> {
-    let data = payload.data()?;
+    let data = payload.data(&ses.engine)?;
     let erasing = matches!(payload, Payload::Erase(_));
     let options = engine::FlashOptions {
         verify: verify && !matches!(payload, Payload::Erase(None)),
@@ -577,7 +578,7 @@ pub(crate) async fn program(
             (Payload::Elf(image), hash)
         }
     };
-    let data = payload.data()?;
+    let data = payload.data(&ses.engine)?;
     if data.segments.iter().all(|s| s.data.is_empty()) {
         return Err(ApiError::invalid_params(format!(
             "{} has nothing to flash",
@@ -649,7 +650,7 @@ pub(crate) async fn erase(
         }
     }
     let payload = Payload::Erase(range);
-    let data = payload.data()?;
+    let data = payload.data(&ses.engine)?;
     let guarded = guarded_by(&ses, &data);
     let params = serde_json::to_value(&p).unwrap_or_default();
     let what = payload.describe("");

@@ -5,6 +5,7 @@ use dseg_proto::{
 };
 
 use crate::jtag::JtagRun;
+use crate::riscv::dmi::DmiOp;
 use crate::{Error, Result};
 
 /// Operations every debug probe provides.
@@ -76,6 +77,28 @@ pub trait Probe {
         let _ = runs;
         Err(Error::Unsupported("raw JTAG through this probe"))
     }
+
+    /// Drives the debug pins and selects RVSWD, WCH's two-wire port, in place of
+    /// [`connect`](Probe::connect). [`crate::riscv::rvswd`] connects to a chip with it.
+    ///
+    /// Of the probes `dseg` knows, only probe-hs has it. The others keep the default,
+    /// which returns [`Error::Unsupported`].
+    fn connect_rvswd(&mut self) -> Result<()> {
+        Err(Error::Unsupported(
+            "RVSWD, the two-wire port of WCH's RISC-V chips, through this probe",
+        ))
+    }
+
+    /// Reads and writes Debug Module registers over RVSWD, in order, each exactly once,
+    /// and appends the values read to `reads`.
+    ///
+    /// Stops at the first read that arrives garbled and returns [`Error::Ack`], as
+    /// [`transfer`](Probe::transfer) does. The wire has no acknowledge, so a write that the
+    /// target misses goes unnoticed.
+    fn rvswd_transfer(&mut self, ops: &[DmiOp], reads: &mut Vec<u32>) -> Result<()> {
+        let _ = (ops, reads);
+        Err(Error::Unsupported("RVSWD through this probe"))
+    }
 }
 
 /// Free-text details of a probe, from [`Probe::details`].
@@ -125,6 +148,12 @@ macro_rules! forward_probe {
         }
         fn jtag_sequence(&mut self, runs: &[JtagRun]) -> Result<Vec<Vec<u8>>> {
             (**self).jtag_sequence(runs)
+        }
+        fn connect_rvswd(&mut self) -> Result<()> {
+            (**self).connect_rvswd()
+        }
+        fn rvswd_transfer(&mut self, ops: &[DmiOp], reads: &mut Vec<u32>) -> Result<()> {
+            (**self).rvswd_transfer(ops, reads)
         }
     };
 }

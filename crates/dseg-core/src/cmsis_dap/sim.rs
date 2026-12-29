@@ -9,8 +9,9 @@ use std::collections::VecDeque;
 
 use dseg_proto::{Ack, Port, TransferOp, Wire};
 
-use super::{DapTransport, id, info};
+use super::{DapTransport, id, info, probe_hs};
 use crate::jtag::JtagRun;
+use crate::riscv::dmi::DmiOp;
 use crate::{Error, Probe, Result};
 
 /// A software CMSIS-DAP probe. See the [module docs](self).
@@ -26,6 +27,8 @@ pub struct DapSim<P> {
     /// response comes back with a wrong command byte, as a probe with a firmware bug
     /// might send.
     pub garble_response: Option<usize>,
+    /// Who made the probe. A probe-hs has commands for RVSWD.
+    pub vendor: &'static str,
 }
 
 impl<P: Probe> DapSim<P> {
@@ -39,6 +42,7 @@ impl<P: Probe> DapSim<P> {
             max_in_flight: 0,
             commands: 0,
             garble_response: None,
+            vendor: "",
         }
     }
 
@@ -70,6 +74,7 @@ impl<P: Probe> DapSim<P> {
             info::CAPABILITIES => vec![0x03],
             info::PROTOCOL_VERSION => b"2.1.1".to_vec(),
             info::FIRMWARE_VERSION => b"0.1.0".to_vec(),
+            info::VENDOR => self.vendor.as_bytes().to_vec(),
             info::PRODUCT => b"Simulated CMSIS-DAP".to_vec(),
             info::SERIAL_NUMBER => b"SIM0001".to_vec(),
             _ => Vec::new(),
@@ -220,6 +225,40 @@ impl<P: Probe> DapSim<P> {
         response
     }
 
+    /// probe-hs's command for accesses over RVSWD.
+    fn rvswd_transfer(&mut self, packet: &[u8]) -> Vec<u8> {
+        let mut bytes = packet.iter().copied().skip(2);
+        let mut ops = Vec::new();
+        for _ in 0..*packet.get(1).unwrap_or(&0) {
+            let Some(first) = bytes.next() else {
+                return vec![0xFF];
+            };
+            let address = u32::from(first & 0x7F);
+            ops.push(if first & 0x80 == 0 {
+                DmiOp::Read(address)
+            } else {
+                let value: Vec<u8> = bytes.by_ref().take(4).collect();
+                let Ok(value) = value.try_into() else {
+                    return vec![0xFF];
+                };
+                DmiOp::Write(address, u32::from_le_bytes(value))
+            });
+        }
+        let mut reads = Vec::new();
+        let (completed, ack) = match self.probe.rvswd_transfer(&ops, &mut reads) {
+            Ok(()) => (ops.len(), 1),
+            Err(Error::Ack {
+                ack: Ack::ParityError,
+                completed,
+                ..
+            }) => (completed, 8),
+            Err(_) => (0, 7),
+        };
+        let mut response = vec![probe_hs::RVSWD_TRANSFER, completed as u8, ack];
+        response.extend(reads.iter().flat_map(|value| value.to_le_bytes()));
+        response
+    }
+
     fn serve(&mut self, packet: &[u8]) -> Vec<u8> {
         let Some(&command) = packet.first() else {
             return vec![0xFF];
@@ -262,6 +301,11 @@ impl<P: Probe> DapSim<P> {
                 }
                 vec![command, output]
             }
+            probe_hs::RVSWD_CONNECT => match self.probe.connect_rvswd() {
+                Err(Error::Unsupported(_)) => vec![0xFF],
+                result => Self::status(command, result),
+            },
+            probe_hs::RVSWD_TRANSFER => self.rvswd_transfer(packet),
             _ => vec![0xFF],
         }
     }

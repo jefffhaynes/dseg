@@ -20,6 +20,7 @@
 //! | `DAP_SWJ_Sequence`    | line resets and switching sequences              |
 //! | `DAP_SWJ_Pins`        | the reset line                                   |
 //! | `DAP_SWD_Sequence`    | `TARGETSEL` writes on multi-drop buses           |
+//! | `0x85`, `0x86`        | RVSWD, on probe-hs only                          |
 //!
 //! Transfer batches are split to fit the probe's packet size and the 255-transfer limit,
 //! and up to the probe's packet count are sent before the first response is read, so a
@@ -28,11 +29,13 @@
 //! value, as [`Probe::transfer`] requires.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use dseg_proto::{Access, Ack, Capabilities, FirmwareVersion, Port, ProbeInfo, TransferOp, Wire};
 
 use crate::jtag::{JtagRun, bit, bit_slice, set_bit};
 use crate::probe::ProbeDetails;
+use crate::riscv::dmi::DmiOp;
 use crate::{Error, Probe, Result};
 
 pub mod sim;
@@ -89,6 +92,17 @@ pub mod id {
     pub const SWD_SEQUENCE: u8 = 0x1D;
 }
 
+/// Vendor command ids of probe-hs. Another vendor's probe can give the same numbers another
+/// meaning.
+pub mod probe_hs {
+    /// What probe-hs answers for [`info::VENDOR`](super::info::VENDOR).
+    pub const VENDOR: &str = "dseg";
+    /// Starts an RVSWD session, in place of `DAP_Connect`.
+    pub const RVSWD_CONNECT: u8 = 0x85;
+    /// Reads and writes Debug Module registers over RVSWD.
+    pub const RVSWD_TRANSFER: u8 = 0x86;
+}
+
 /// `DAP_Info` ids.
 #[allow(missing_docs)]
 pub mod info {
@@ -138,7 +152,10 @@ const JTAG_SEQ_TMS: u8 = 1 << 6;
 /// `DAP_JTAG_Sequence` sequence info: capture TDO.
 const JTAG_SEQ_TDO: u8 = 1 << 7;
 
-/// Most transfers one `DAP_Transfer` command can carry.
+/// Set in the first byte of an RVSWD access that writes; the other bits are the address.
+const RVSWD_WRITE: u8 = 1 << 7;
+
+/// Most transfers one `DAP_Transfer` or RVSWD command can carry.
 const MAX_TRANSFERS: usize = 255;
 
 /// WAIT retries the probe makes before giving up on a transfer.
@@ -337,16 +354,22 @@ impl<T: DapTransport> CmsisDap<T> {
         self.command(&[id::HOST_STATUS, 0, u8::from(on)]).map(drop)
     }
 
-    /// Splits `ops` into `DAP_Transfer` commands that fit one packet each way.
-    fn chunks(&self, ops: &[TransferOp]) -> Vec<std::ops::Range<usize>> {
+    /// Splits `ops`, each a read or a write of a word, into commands that fit one packet each
+    /// way with `header` bytes before the first of them.
+    fn chunks<Op>(
+        &self,
+        ops: &[Op],
+        header: usize,
+        is_read: impl Fn(&Op) -> bool,
+    ) -> Vec<Range<usize>> {
         let mut chunks = Vec::new();
         let mut start = 0;
         while start < ops.len() {
-            let mut request = 3;
+            let mut request = header;
             let mut response = 3;
             let mut end = start;
             while end < ops.len() && end - start < MAX_TRANSFERS {
-                let (req, resp) = if ops[end].is_read() { (1, 4) } else { (5, 0) };
+                let (req, resp) = if is_read(&ops[end]) { (1, 4) } else { (5, 0) };
                 if request + req > self.packet_size || response + resp > self.packet_size {
                     break;
                 }
@@ -379,17 +402,32 @@ impl<T: DapTransport> CmsisDap<T> {
         packet
     }
 
-    /// Decodes a `DAP_Transfer` response for `ops`, appending the values read. Returns how
-    /// many transfers completed and the acknowledge of the last one.
-    fn decode_transfer(
-        &self,
+    fn encode_rvswd(ops: &[DmiOp]) -> Vec<u8> {
+        let mut packet = Vec::with_capacity(2 + 5 * ops.len());
+        packet.extend_from_slice(&[probe_hs::RVSWD_TRANSFER, ops.len() as u8]);
+        for op in ops {
+            match *op {
+                DmiOp::Read(address) => packet.push(address as u8),
+                DmiOp::Write(address, value) => {
+                    packet.push(address as u8 | RVSWD_WRITE);
+                    packet.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        packet
+    }
+
+    /// Decodes the response to a `DAP_Transfer` or RVSWD command for `ops`, appending the
+    /// values read. Returns how many transfers completed and the acknowledge of the last one.
+    fn decode_transfer<Op>(
         response: &[u8],
-        ops: &[TransferOp],
+        ops: &[Op],
+        is_read: impl Fn(&Op) -> bool,
         reads: &mut Vec<u32>,
     ) -> Result<(usize, Ack)> {
         let [_, count, ack_bits, data @ ..] = response else {
             return Err(Error::UnexpectedResponse {
-                what: "a DAP_Transfer response without its count and acknowledge",
+                what: "a transfer response without its count and acknowledge",
             });
         };
         let count = usize::from(*count).min(ops.len());
@@ -403,10 +441,10 @@ impl<T: DapTransport> CmsisDap<T> {
                 _ => Ack::NoResponse,
             }
         };
-        let read_count = ops[..count].iter().filter(|op| op.is_read()).count();
+        let read_count = ops[..count].iter().filter(|op| is_read(op)).count();
         if data.len() < 4 * read_count {
             return Err(Error::UnexpectedResponse {
-                what: "a DAP_Transfer response with fewer values than reads",
+                what: "a transfer response with fewer values than reads",
             });
         }
         reads.extend(
@@ -417,6 +455,67 @@ impl<T: DapTransport> CmsisDap<T> {
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
         );
         Ok((count, ack))
+    }
+
+    /// Sends `ops` as a series of `command`s, one for each of `chunks` as `encode` puts it, and
+    /// appends the values read to `reads`. Up to the probe's packet count of them are sent
+    /// before the first response is read.
+    fn pipeline<Op>(
+        &mut self,
+        command: u8,
+        ops: &[Op],
+        chunks: &[Range<usize>],
+        encode: impl Fn(&[Op]) -> Vec<u8>,
+        is_read: impl Fn(&Op) -> bool,
+        reads: &mut Vec<u32>,
+    ) -> Result<()> {
+        let mut in_flight: VecDeque<Range<usize>> = VecDeque::new();
+        let mut next = 0;
+        let mut failure: Option<Error> = None;
+        while next < chunks.len() || !in_flight.is_empty() {
+            // Keep up to packet_count commands queued in the probe, but stop sending once
+            // one has failed.
+            while failure.is_none() && next < chunks.len() && in_flight.len() < self.packet_count {
+                let range = chunks[next].clone();
+                let packet = encode(&ops[range.clone()]);
+                self.transport.write_packet(&packet)?;
+                in_flight.push_back(range);
+                next += 1;
+            }
+            let Some(range) = in_flight.pop_front() else {
+                break;
+            };
+            // Every command sent gets its response read before this returns, whatever
+            // fails, or the next command would read a stale one. Only a transport error
+            // ends the loop early: then no more responses will come.
+            let response = match self.read_response(command) {
+                Ok(n) => self.rx[..n].to_vec(),
+                Err(e @ (Error::UnexpectedResponse { .. } | Error::Unsupported(_))) => {
+                    failure.get_or_insert(e);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if failure.is_some() {
+                // Drain the answers to commands sent before the failure was seen.
+                continue;
+            }
+            match Self::decode_transfer(&response, &ops[range.clone()], &is_read, reads) {
+                Ok((count, ack)) if count < range.len() || ack != Ack::Ok => {
+                    failure = Some(Error::Ack {
+                        ack: if ack == Ack::Ok { Ack::NoResponse } else { ack },
+                        completed: range.start + count,
+                        requested: ops.len(),
+                    });
+                }
+                Ok(_) => {}
+                Err(e) => failure = Some(e),
+            }
+        }
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
     }
 }
 
@@ -522,54 +621,15 @@ impl<T: DapTransport> Probe for CmsisDap<T> {
         if ops.is_empty() {
             return Ok(());
         }
-        let chunks = self.chunks(ops);
-        let mut in_flight: VecDeque<std::ops::Range<usize>> = VecDeque::new();
-        let mut next = 0;
-        let mut failure: Option<Error> = None;
-        while next < chunks.len() || !in_flight.is_empty() {
-            // Keep up to packet_count commands queued in the probe, but stop sending once
-            // one has failed.
-            while failure.is_none() && next < chunks.len() && in_flight.len() < self.packet_count {
-                let range = chunks[next].clone();
-                let packet = Self::encode_transfer(&ops[range.clone()]);
-                self.transport.write_packet(&packet)?;
-                in_flight.push_back(range);
-                next += 1;
-            }
-            let Some(range) = in_flight.pop_front() else {
-                break;
-            };
-            // Every command sent gets its response read before this returns, whatever
-            // fails, or the next command would read a stale one. Only a transport error
-            // ends the loop early: then no more responses will come.
-            let response = match self.read_response(id::TRANSFER) {
-                Ok(n) => self.rx[..n].to_vec(),
-                Err(e @ (Error::UnexpectedResponse { .. } | Error::Unsupported(_))) => {
-                    failure.get_or_insert(e);
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            if failure.is_some() {
-                // Drain the answers to commands sent before the failure was seen.
-                continue;
-            }
-            match self.decode_transfer(&response, &ops[range.clone()], reads) {
-                Ok((count, ack)) if count < range.len() || ack != Ack::Ok => {
-                    failure = Some(Error::Ack {
-                        ack: if ack == Ack::Ok { Ack::NoResponse } else { ack },
-                        completed: range.start + count,
-                        requested: ops.len(),
-                    });
-                }
-                Ok(_) => {}
-                Err(e) => failure = Some(e),
-            }
-        }
-        match failure {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        let chunks = self.chunks(ops, 3, TransferOp::is_read);
+        self.pipeline(
+            id::TRANSFER,
+            ops,
+            &chunks,
+            Self::encode_transfer,
+            TransferOp::is_read,
+            reads,
+        )
     }
 
     /// Sends the `TARGETSEL` write as a raw `DAP_SWD_Sequence`: `DAP_Transfer` cannot carry
@@ -680,6 +740,46 @@ impl<T: DapTransport> Probe for CmsisDap<T> {
             }
         }
         Ok(tdo)
+    }
+
+    fn connect_rvswd(&mut self) -> Result<()> {
+        const TOO_OLD: Error = Error::Unsupported(
+            "RVSWD, the two-wire port of WCH's RISC-V chips, with this probe-hs firmware; \
+             update the probe",
+        );
+        if self.info_string(info::VENDOR)?.as_deref() != Some(probe_hs::VENDOR) {
+            return Err(Error::Unsupported(
+                "RVSWD, the two-wire port of WCH's RISC-V chips, through this probe; \
+                 use a probe-hs",
+            ));
+        }
+        match self.command_ok(&[probe_hs::RVSWD_CONNECT], "to connect") {
+            Err(Error::Unsupported(_)) => return Err(TOO_OLD),
+            other => other?,
+        }
+        let _ = self.set_connected_led(true);
+        Ok(())
+    }
+
+    fn rvswd_transfer(&mut self, ops: &[DmiOp], reads: &mut Vec<u32>) -> Result<()> {
+        let address = |op: &DmiOp| match *op {
+            DmiOp::Read(address) | DmiOp::Write(address, _) => address,
+        };
+        if ops.iter().any(|op| address(op) >= u32::from(RVSWD_WRITE)) {
+            return Err(Error::InvalidArgument(
+                "RVSWD reaches Debug Module registers 0 to 0x7F",
+            ));
+        }
+        let is_read = |op: &DmiOp| matches!(op, DmiOp::Read(_));
+        let chunks = self.chunks(ops, 2, is_read);
+        self.pipeline(
+            probe_hs::RVSWD_TRANSFER,
+            ops,
+            &chunks,
+            Self::encode_rvswd,
+            is_read,
+            reads,
+        )
     }
 
     fn set_reset(&mut self, asserted: bool) -> Result<()> {

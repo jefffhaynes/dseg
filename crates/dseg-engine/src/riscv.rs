@@ -1,5 +1,5 @@
-//! The worker of a session on a RISC-V target: run control, registers, memory and
-//! triggers of the harts behind a Debug Module, through [`dseg_core::riscv`].
+//! The worker of a session on a RISC-V target: run control, registers, memory, triggers and
+//! flash of the harts behind a Debug Module, through [`dseg_core::riscv`].
 //!
 //! Each hart is a core of the session. Breakpoints and watchpoints use the hart's
 //! triggers, which only a halted hart can change, so setting or clearing one on a running
@@ -12,23 +12,81 @@
 //! code that runs before then goes past its breakpoints.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dseg_core::Probe;
+use dseg_core::chips::ch32v305::{self, Ch32V305Flash};
 use dseg_core::memory::MemoryAccess;
-use dseg_core::riscv::dmi::JtagDtm;
+use dseg_core::riscv::dmi::{Dmi, DmiOp, JtagDtm};
 use dseg_core::riscv::regs::csr;
+use dseg_core::riscv::rvswd::Rvswd;
 use dseg_core::riscv::{self as rv, DebugModule, HaltCause, Trigger, TriggerKind};
+use dseg_core::target;
 use tokio::sync::broadcast;
 
 use crate::contact::{self, Contact};
 use crate::error::{Error, Result};
 use crate::image::FlashImage;
+use crate::programming;
 use crate::types::*;
 use crate::worker::{AttachSetup, BoxProbe, Shared};
 
-/// A Debug Module reached through a JTAG DTM on a probe the worker owns.
-pub(crate) type RiscvDebug = DebugModule<JtagDtm<BoxProbe>>;
+/// A chip's debug port, on a probe the worker owns.
+pub(crate) enum DebugPort {
+    Jtag(JtagDtm<BoxProbe>),
+    Rvswd(Rvswd<BoxProbe>),
+}
+
+impl DebugPort {
+    fn probe(&mut self) -> &mut BoxProbe {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.chain().probe(),
+            DebugPort::Rvswd(port) => port.probe(),
+        }
+    }
+
+    /// Exchanges something with the port itself, which also works while the chip is held in
+    /// reset or fails for that reason.
+    fn ping(&mut self) -> dseg_core::Result<()> {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.dtmcs().map(drop),
+            DebugPort::Rvswd(port) => port.chip_id().map(drop),
+        }
+    }
+}
+
+impl Dmi for DebugPort {
+    fn run(&mut self, ops: &[DmiOp]) -> dseg_core::Result<Vec<u32>> {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.run(ops),
+            DebugPort::Rvswd(port) => port.run(ops),
+        }
+    }
+
+    fn reconnect(&mut self) -> dseg_core::Result<bool> {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.reconnect(),
+            DebugPort::Rvswd(port) => port.reconnect(),
+        }
+    }
+
+    fn paced(&self) -> bool {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.paced(),
+            DebugPort::Rvswd(port) => port.paced(),
+        }
+    }
+
+    fn xlen(&self) -> Option<u8> {
+        match self {
+            DebugPort::Jtag(dtm) => dtm.xlen(),
+            DebugPort::Rvswd(port) => port.xlen(),
+        }
+    }
+}
+
+/// The Debug Module of an attached chip.
+pub(crate) type RiscvDebug = DebugModule<DebugPort>;
 
 /// What the session uses a trigger for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +137,8 @@ struct HartTrack {
 pub(crate) struct RiscvContext {
     dm: RiscvDebug,
     info: TargetInfo,
+    /// The chip's memory as the flash drivers take it, if the chip is known.
+    memory: Vec<target::MemoryRegion>,
     session: SessionId,
     shared: Arc<Shared>,
     events: broadcast::Sender<Event>,
@@ -127,6 +187,7 @@ impl RiscvContext {
     pub fn new(
         dm: RiscvDebug,
         info: TargetInfo,
+        memory: Vec<target::MemoryRegion>,
         session: SessionId,
         shared: Arc<Shared>,
         events: broadcast::Sender<Event>,
@@ -147,6 +208,7 @@ impl RiscvContext {
         Self {
             dm,
             info,
+            memory,
             session,
             shared,
             events,
@@ -292,7 +354,7 @@ impl RiscvContext {
     /// Changing the triggers and `dcsr` needs each hart halted for a moment. Best effort.
     pub fn detach(&mut self) {
         if std::mem::take(&mut self.held_in_reset) {
-            let _ = self.dm.dmi().chain().probe().set_reset(false);
+            let _ = self.dm.dmi().probe().set_reset(false);
             std::thread::sleep(Duration::from_millis(10));
         }
         for index in 0..self.harts.len() {
@@ -325,7 +387,7 @@ impl RiscvContext {
                 self.dm.resume()
             });
         }
-        let _ = self.dm.dmi().chain().probe().disconnect();
+        let _ = self.dm.dmi().probe().disconnect();
     }
 
     fn mark_detached(&mut self) {
@@ -543,8 +605,8 @@ impl RiscvContext {
     /// Checks that the probe still answers while it holds the target in reset. The harts do
     /// nothing until they are let go, and the Debug Module may be in reset with them.
     fn poll_in_reset(&mut self) -> Result<()> {
-        let read = self.dm.dmi().dtmcs();
-        match read.map_err(|e| self.convert(e)) {
+        let answer = self.dm.dmi().ping();
+        match answer.map_err(|e| self.convert(e)) {
             Err(e @ Error::ProbeLost(_)) => Err(e),
             _ => Ok(()),
         }
@@ -764,7 +826,7 @@ impl RiscvContext {
         }
         match kind {
             ResetKind::Hold => {
-                let held = self.dm.dmi().chain().probe().set_reset(true);
+                let held = self.dm.dmi().probe().set_reset(true);
                 held.map_err(|e| self.convert(e))?;
                 self.held_in_reset = true;
                 // A hart that was unavailable before stays unknown.
@@ -776,7 +838,7 @@ impl RiscvContext {
             }
             ResetKind::Run | ResetKind::Halt => {
                 if std::mem::take(&mut self.held_in_reset) {
-                    let released = self.dm.dmi().chain().probe().set_reset(false);
+                    let released = self.dm.dmi().probe().set_reset(false);
                     released.map_err(|e| self.convert(e))?;
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -1103,9 +1165,14 @@ impl RiscvContext {
         &mut self,
         address: u64,
         data: &[u8],
-        _allowed: Option<&GuardedRange>,
+        allowed: Option<&GuardedRange>,
     ) -> Result<()> {
-        // RISC-V targets have no guarded ranges: their memory maps are not known.
+        programming::check_guard(
+            &self.info.guarded,
+            address,
+            data.len() as u64,
+            allowed.map_or(&[], std::slice::from_ref),
+        )?;
         self.with_memory(address, data.len() as u64, |dm| {
             dm.write_bytes(address, data)
         })
@@ -1117,25 +1184,66 @@ impl RiscvContext {
                 "word writes need a 4-byte aligned address".into(),
             ));
         }
+        programming::check_guard(&self.info.guarded, address, 4 * words.len() as u64, &[])?;
         self.with_memory(address, 4 * words.len() as u64, |dm| {
             dm.write_block_u32(address, words)
         })
     }
 
-    // What RISC-V sessions don't do yet.
+    // Flash.
 
+    /// Programs `image` into a CH32V305: checks it against the guarded ranges, resets the
+    /// chip and halts it before any firmware runs, as its flash driver needs it, runs the
+    /// driver and resets as asked. There are no drivers for other RISC-V chips.
     pub fn flash(
         &mut self,
-        _image: &FlashImage,
-        _options: &FlashOptions,
-        _progress: Option<&tokio::sync::mpsc::UnboundedSender<FlashProgress>>,
+        image: &FlashImage,
+        options: &FlashOptions,
+        progress: Option<&tokio::sync::mpsc::UnboundedSender<FlashProgress>>,
     ) -> Result<FlashReport> {
-        Err(Error::Unsupported(
-            "flash programming on RISC-V targets; write RAM with memory writes and set pc \
-             instead"
-                .into(),
-        ))
+        let started = Instant::now();
+        self.check_alive()?;
+        if self.info.family.as_deref() != Some(ch32v305::FAMILY) {
+            return Err(Error::Unsupported(
+                "flash programming on RISC-V targets other than the CH32V305; write RAM with \
+                 memory writes and set pc instead"
+                    .into(),
+            ));
+        }
+        let mut segments = programming::segments(image, &self.info.guarded, options)?;
+        for (address, _) in &mut segments {
+            *address = ch32v305::flash_address(*address);
+        }
+        let main_flash = options.erase_all
+            || segments
+                .iter()
+                .any(|(address, _)| ch32v305::in_main_flash(*address));
+        let memory = self.memory.clone();
+        self.reset(ResetKind::Halt, None)?;
+        let programmed = self.with_hart(0, |dm| {
+            if main_flash {
+                ch32v305::check_readable(dm)?;
+            }
+            dseg_core::flash::program(
+                dm,
+                &mut Ch32V305Flash::new(),
+                &memory,
+                &segments,
+                &programming::driver_options(options),
+                &mut programming::reporter(progress),
+            )
+        });
+        let observed = self.on_halted(0, Some(HaltReason::Request), false);
+        self.publish();
+        let outcome = programmed?;
+        observed?;
+        if let Some(kind) = options.reset_after {
+            self.reset(kind, None)?;
+        }
+        Ok(programming::report(outcome, started))
     }
+
+    // What RISC-V sessions don't do yet.
 
     pub fn diagnose_fault(&mut self, _core: CoreId) -> Result<FaultReport> {
         Err(Error::Unsupported(

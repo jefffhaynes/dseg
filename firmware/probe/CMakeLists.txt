@@ -50,6 +50,8 @@ add_library(firmware STATIC
   src/debug/dap.cpp
   src/debug/jtag.cpp
   src/debug/native_protocol.cpp
+  src/debug/rvswd.cpp
+  src/debug/rvswd_commands.cpp
   src/debug/session.cpp
   src/debug/supply_commands.cpp
   src/debug/swd.cpp

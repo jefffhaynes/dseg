@@ -199,8 +199,10 @@ dseg call flash.program '{"image": "build/firmware.elf"}'
 
 With one probe plugged in, `session.open` uses it, and with one session open, other calls
 use it. `session.open` detects STM32F4, STM32N6, nRF52 and RP2040 chips by themselves
-(STM32N6 programs load into SRAM). Any other Cortex-M chip works by name from its
-vendor's CMSIS-Pack, the device family pack that Keil MDK, `cpackget` and pyOCD use:
+(STM32N6 programs load into SRAM). A CH32V305 has to be named, `{"chip": "CH32V305"}`, and
+takes a probe-hs, because its two-wire debug port isn't SWD. Any other Cortex-M chip works by
+name from its vendor's CMSIS-Pack, the device family pack that Keil MDK, `cpackget` and pyOCD
+use:
 
 ```
 cpackget add Keil::STM32L4xx_DFP                 # once, to install the pack

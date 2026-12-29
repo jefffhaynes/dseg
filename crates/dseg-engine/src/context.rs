@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use dseg_core::target::Target;
+use dseg_core::target::{MemoryRegion, Target};
 use tokio::sync::broadcast;
 
 use crate::error::Result;
@@ -21,8 +21,8 @@ pub(crate) type Job = Box<dyn FnOnce(&mut Context) + Send>;
 pub(crate) enum Machine {
     /// Cortex-M cores behind an Arm debug port.
     Arm(Target<BoxProbe>),
-    /// RISC-V harts behind a Debug Module.
-    RiscV(RiscvDebug),
+    /// RISC-V harts behind a Debug Module, and the chip's memory if the chip is known.
+    RiscV(RiscvDebug, Vec<MemoryRegion>),
 }
 
 /// Everything the worker thread owns.
@@ -56,8 +56,8 @@ impl Context {
             Machine::Arm(target) => {
                 Context::Arm(ArmContext::new(target, info, session, shared, events))
             }
-            Machine::RiscV(dm) => {
-                Context::RiscV(RiscvContext::new(dm, info, session, shared, events))
+            Machine::RiscV(dm, memory) => {
+                Context::RiscV(RiscvContext::new(dm, info, memory, session, shared, events))
             }
         }
     }

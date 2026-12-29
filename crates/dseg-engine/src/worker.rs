@@ -23,6 +23,7 @@ use tokio::sync::broadcast;
 use crate::contact::{self, Contact};
 use crate::error::{Error, Result};
 use crate::image::FlashImage;
+use crate::programming;
 use crate::types::*;
 
 /// A probe the worker owns.
@@ -1335,21 +1336,6 @@ impl ArmContext {
         }
     }
 
-    /// Refuses a write that overlaps a guarded range, unless `allowed` is that range.
-    fn check_guard(&self, address: u64, len: u64, allowed: Option<&GuardedRange>) -> Result<()> {
-        for range in &self.info.guarded {
-            let overlaps = len > 0
-                && address < range.start.saturating_add(range.size)
-                && range.start < address.saturating_add(len);
-            if overlaps && allowed != Some(range) {
-                return Err(Error::Guarded {
-                    range: range.clone(),
-                });
-            }
-        }
-        Ok(())
-    }
-
     pub fn write_memory(
         &mut self,
         address: u64,
@@ -1357,7 +1343,12 @@ impl ArmContext {
         allowed: Option<&GuardedRange>,
     ) -> Result<()> {
         self.check_alive()?;
-        self.check_guard(address, data.len() as u64, allowed)?;
+        programming::check_guard(
+            &self.info.guarded,
+            address,
+            data.len() as u64,
+            allowed.map_or(&[], std::slice::from_ref),
+        )?;
         let result = self
             .target
             .memory()
@@ -1368,7 +1359,7 @@ impl ArmContext {
 
     pub fn write_words(&mut self, address: u64, words: &[u32]) -> Result<()> {
         self.check_alive()?;
-        self.check_guard(address, 4 * words.len() as u64, None)?;
+        programming::check_guard(&self.info.guarded, address, 4 * words.len() as u64, &[])?;
         let result = self
             .target
             .memory()
@@ -1399,30 +1390,7 @@ impl ArmContext {
     ) -> Result<FlashReport> {
         let started = Instant::now();
         self.check_alive()?;
-        let mut segments = Vec::with_capacity(image.segments.len());
-        for segment in &image.segments {
-            let len = segment.data.len() as u64;
-            for range in &self.info.guarded {
-                let overlaps = len > 0
-                    && segment.address < range.start.saturating_add(range.size)
-                    && range.start < segment.address.saturating_add(len);
-                if overlaps && !options.allow_guarded.contains(range) {
-                    return Err(Error::Guarded {
-                        range: range.clone(),
-                    });
-                }
-            }
-            let address = u32::try_from(segment.address)
-                .ok()
-                .filter(|a| a.checked_add(len as u32).is_some() || len == 0)
-                .ok_or_else(|| {
-                    Error::Image(format!(
-                        "the segment at {:#x} lies beyond the 32-bit address space",
-                        segment.address
-                    ))
-                })?;
-            segments.push((address, segment.data.as_slice()));
-        }
+        let segments = programming::segments(image, &self.info.guarded, options)?;
         let description = self.target.description().clone();
         let Some(mut driver) = dseg_core::chips::flash_driver(&description) else {
             let in_ram = |&(address, data): &(u32, &[u8])| {
@@ -1457,34 +1425,14 @@ impl ArmContext {
         for index in 0..self.cores.len() {
             self.halt(CoreId(index as u8))?;
         }
-        let program_options = dseg_core::flash::ProgramOptions {
-            verify: options.verify,
-            skip_unchanged: options.skip_unchanged,
-            erase_all: options.erase_all,
-        };
-        let mut report_progress = |p: dseg_core::flash::Progress| {
-            if let Some(tx) = progress {
-                let phase = match p.phase {
-                    dseg_core::flash::Phase::Compare => FlashPhase::Compare,
-                    dseg_core::flash::Phase::Erase => FlashPhase::Erase,
-                    dseg_core::flash::Phase::Program => FlashPhase::Program,
-                    dseg_core::flash::Phase::Verify => FlashPhase::Verify,
-                };
-                let _ = tx.send(FlashProgress {
-                    phase,
-                    done: p.done,
-                    total: p.total,
-                });
-            }
-        };
         let result = self.target.memory().and_then(|mut mem| {
             dseg_core::flash::program(
                 &mut mem,
                 driver.as_mut(),
                 &description.memory,
                 &segments,
-                &program_options,
-                &mut report_progress,
+                &programming::driver_options(options),
+                &mut programming::reporter(progress),
             )
         });
         // The flash routines used RAM, which may have held software breakpoints.
@@ -1503,14 +1451,8 @@ impl ArmContext {
             self.reset(kind, None)?;
         }
         Ok(FlashReport {
-            bytes_programmed: outcome.bytes_programmed,
-            sectors_erased: outcome.sectors_erased,
-            sectors_skipped: outcome.sectors_skipped,
-            verified: outcome.verified,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            in_ram: false,
-            entry: None,
             reset_skipped,
+            ..programming::report(outcome, started)
         })
     }
 

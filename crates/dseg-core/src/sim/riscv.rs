@@ -22,8 +22,11 @@
 //!   finishes at once, or after [`SimDebugModule::with_command_time`]; until then,
 //!   touching `data`, `progbuf`, `command` or `abstractcs` sets `cmderr` to busy, and a
 //!   failure of the command itself then goes unreported.
-//! - The program buffer runs loads, stores, `addi`, CSR instructions, fences and
-//!   `ebreak`; anything else, or an access to unmapped memory, is an exception.
+//! - The program buffer runs loads, stores, `addi`, `andi`, `lui`, `beq`, `bne`, CSR
+//!   instructions, fences and `ebreak`; anything else, or an access to unmapped memory, is
+//!   an exception.
+//! - `abstractauto`, for `data0` only, on a module built
+//!   [`with_autoexec`](SimDebugModule::with_autoexec).
 //! - System Bus Access with 32-bit addresses and 8-, 16- and 32-bit accesses, with
 //!   `sbreadonaddr`, `sbreadondata`, `sbautoincrement` and `sberror`.
 //! - Triggers of type 2 (`mcontrol`), with `tselect`, `tdata1`, `tdata2` and `tinfo`.
@@ -37,8 +40,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::jtag::SimTap;
+use super::wch::Ch32V305Sim;
 use crate::riscv::dmi::{Dmi, DmiOp, Dtmcs, instruction};
-use crate::riscv::regs::{abstractcs, csr, dcsr, dm, dmcontrol, dmstatus, inst, sbcs, trigger};
+use crate::riscv::regs::{
+    abstractauto, abstractcs, csr, dcsr, dm, dmcontrol, dmstatus, inst, sbcs, trigger,
+};
+use crate::riscv::rvswd;
 use crate::{Error, Result};
 
 /// `cmderr` for touching a register of an abstract command while it runs.
@@ -308,6 +315,13 @@ pub struct SimDebugModule {
     bus_time: usize,
     /// The command being carried out, and how many more DMI operations find it running.
     running: Option<(u32, usize)>,
+    /// `abstractauto`, on a module that has it.
+    autoexec: Option<u32>,
+    /// The last value of `command`.
+    command: u32,
+    /// The bits of `hartsel` that the module implements.
+    hartsel_bits: u32,
+    chip: Option<Ch32V305Sim>,
 }
 
 impl SimDebugModule {
@@ -340,7 +354,48 @@ impl SimDebugModule {
             command_time: 0,
             bus_time: 0,
             running: None,
+            autoexec: None,
+            command: 0,
+            hartsel_bits: 0x3FF,
+            chip: None,
         }
+    }
+
+    /// The module of a CH32V305 with its one hart, its RAM and the rest of `chip`: debug spec
+    /// 0.13, eight words of program buffer, no System Bus Access, no `hartsel`.
+    pub fn ch32v305(chip: Ch32V305Sim) -> Self {
+        let hart = SimHart::rv32().with_reset_vector(0);
+        let mut module = Self::new(vec![hart])
+            .without_system_bus()
+            .without_reset_halt_request()
+            .with_version(2)
+            .with_progbuf(8, false)
+            .with_autoexec();
+        module.memory = vec![(0x2000_0000, vec![0; 0x8000])];
+        module.hartsel_bits = 0;
+        module.chip = Some(chip);
+        module
+    }
+
+    /// The chip of a module made by [`ch32v305`](Self::ch32v305).
+    pub fn chip(&mut self) -> &mut Ch32V305Sim {
+        self.chip.as_mut().expect("the module of a CH32V305")
+    }
+
+    /// Whether the module was made by [`ch32v305`](Self::ch32v305).
+    pub fn is_ch32v305(&self) -> bool {
+        self.chip.is_some()
+    }
+
+    /// Adds `abstractauto`.
+    pub fn with_autoexec(mut self) -> Self {
+        self.autoexec = Some(0);
+        self
+    }
+
+    /// Takes `abstractauto` away.
+    pub fn remove_autoexec(&mut self) {
+        self.autoexec = None;
     }
 
     /// Adds `len` bytes of RAM at `base`.
@@ -428,6 +483,41 @@ impl SimDebugModule {
                 hart.halt(5);
             }
         }
+        self.reset_chip();
+    }
+
+    fn reset_chip(&mut self) {
+        if let Some(chip) = &mut self.chip {
+            chip.reset();
+        }
+        self.note_firmware();
+    }
+
+    /// Tells the chip if a hart is running.
+    fn note_firmware(&mut self) {
+        if let Some(chip) = &mut self.chip {
+            chip.firmware_ran |= self.harts.iter().any(|hart| hart.powered && !hart.halted);
+        }
+    }
+
+    /// Whether the chip has no power.
+    pub(super) fn unpowered(&self) -> bool {
+        self.unpowered.is_some()
+    }
+
+    fn load(&mut self, address: u64, len: usize) -> Option<Vec<u8>> {
+        match self.chip.as_mut().and_then(|chip| chip.load(address, len)) {
+            Some(value) => value,
+            None => self.read_memory(address, len),
+        }
+    }
+
+    fn store(&mut self, address: u64, data: &[u8]) -> bool {
+        let taken = self
+            .chip
+            .as_mut()
+            .is_some_and(|chip| chip.store(address, data));
+        taken || self.write_memory(address, data)
     }
 
     /// Asserts or releases the chip's reset line. The harts are unavailable while it is
@@ -540,6 +630,15 @@ impl SimDebugModule {
     fn belongs_to_command(&self, address: u32) -> bool {
         (dm::DATA0..dm::DATA0 + self.datacount as u32).contains(&address)
             || (dm::PROGBUF0..dm::PROGBUF0 + self.progbuf_size as u32).contains(&address)
+            || address == dm::ABSTRACTAUTO
+    }
+
+    /// Repeats the last command if `abstractauto` asks for it after an access to `address`.
+    fn autoexec(&mut self, address: u32) {
+        let asked = self.autoexec.unwrap_or(0) & abstractauto::DATA0 != 0;
+        if asked && address == dm::DATA0 && self.cmderr == 0 {
+            self.execute(self.command);
+        }
     }
 
     /// Sets `cmderr`, unless an earlier error is still there.
@@ -577,8 +676,12 @@ impl SimDebugModule {
                     | self.datacount as u32
             }
             a if (dm::DATA0..dm::DATA0 + self.datacount as u32).contains(&a) => {
-                self.data[(a - dm::DATA0) as usize]
+                let value = self.data[(a - dm::DATA0) as usize];
+                self.autoexec(a);
+                value
             }
+            dm::ABSTRACTAUTO => self.autoexec.unwrap_or(0),
+            rvswd::register::CHIP_ID => self.chip.as_ref().map_or(0, |chip| chip.chip_id),
             a if (dm::PROGBUF0..dm::PROGBUF0 + self.progbuf_size as u32).contains(&a) => {
                 self.progbuf[(a - dm::PROGBUF0) as usize]
             }
@@ -656,11 +759,18 @@ impl SimDebugModule {
             dm::ABSTRACTCS => self.cmderr &= !((value >> 8) & 0x7) as u8,
             dm::COMMAND => {
                 if self.cmderr == 0 {
+                    self.command = value;
                     self.execute(value);
+                }
+            }
+            dm::ABSTRACTAUTO => {
+                if let Some(auto) = &mut self.autoexec {
+                    *auto = value & abstractauto::DATA0;
                 }
             }
             a if (dm::DATA0..dm::DATA0 + self.datacount as u32).contains(&a) => {
                 self.data[(a - dm::DATA0) as usize] = value;
+                self.autoexec(a);
             }
             a if (dm::PROGBUF0..dm::PROGBUF0 + self.progbuf_size as u32).contains(&a) => {
                 self.progbuf[(a - dm::PROGBUF0) as usize] = value;
@@ -730,13 +840,15 @@ impl SimDebugModule {
             self.progbuf = [0; 16];
             self.cmderr = 0;
             self.running = None;
+            self.command = 0;
+            self.autoexec = self.autoexec.map(|_| 0);
             if let Some(bus) = &mut self.system_bus {
                 *bus = SystemBus::default();
             }
             return;
         }
         self.active = true;
-        self.hartsel = dmcontrol::hartsel_of(value) & 0x3FF;
+        self.hartsel = dmcontrol::hartsel_of(value) & self.hartsel_bits;
         let halt_request = value & dmcontrol::HALTREQ != 0;
         if value & dmcontrol::NDMRESET != 0 {
             self.in_reset = true;
@@ -754,6 +866,7 @@ impl SimDebugModule {
                     hart.halt(3);
                 }
             }
+            self.reset_chip();
         }
         let has_reset_halt_req = self.has_reset_halt_req;
         let in_reset = self.in_reset || self.reset_line;
@@ -783,6 +896,7 @@ impl SimDebugModule {
             if hart.halted {
                 hart.resume();
             }
+            self.note_firmware();
         }
     }
 
@@ -876,14 +990,40 @@ impl SimDebugModule {
 
     /// Runs the program buffer on hart `index` until `ebreak`.
     fn run_program(&mut self, index: usize) -> std::result::Result<(), ()> {
-        for i in 0..self.progbuf_size {
-            let word = self.progbuf[i];
+        /// A program that takes longer will never end.
+        const MOST_STEPS: usize = 1000;
+        let mut at = 0;
+        for _ in 0..MOST_STEPS {
+            if at == self.progbuf_size && self.impebreak {
+                return Ok(());
+            }
+            let word = *self.progbuf[..self.progbuf_size].get(at).ok_or(())?;
             if word == inst::EBREAK {
                 return Ok(());
             }
-            self.run_instruction(index, word)?;
+            let offset = self.branch(index, word);
+            if offset.is_none() {
+                self.run_instruction(index, word)?;
+            }
+            at = at.checked_add_signed(offset.unwrap_or(4) / 4).ok_or(())?;
         }
-        if self.impebreak { Ok(()) } else { Err(()) }
+        Err(())
+    }
+
+    /// How far `word` moves the program counter if it is `beq` or `bne`.
+    fn branch(&self, index: usize, word: u32) -> Option<isize> {
+        let equal = match word & 0x707F {
+            0x0063 => true,
+            0x1063 => false,
+            _ => return None,
+        };
+        let gpr = |shift: u32| self.harts[index].gprs[(word >> shift & 0x1F) as usize];
+        if (gpr(15) == gpr(20)) != equal {
+            return Some(4);
+        }
+        let offset = (word >> 7 & 0x1E) | (word >> 20 & 0x7E0) | (word << 4 & 0x800);
+        let sign = (word as i32 >> 31 << 12) as isize;
+        Some(sign | offset as isize)
     }
 
     fn run_instruction(&mut self, index: usize, word: u32) -> std::result::Result<(), ()> {
@@ -921,7 +1061,7 @@ impl SimDebugModule {
                 if !address.is_multiple_of(bytes as u64) {
                     return Err(());
                 }
-                let data = self.read_memory(address, bytes).ok_or(())?;
+                let data = self.load(address, bytes).ok_or(())?;
                 let mut value = data
                     .iter()
                     .rev()
@@ -946,13 +1086,23 @@ impl SimDebugModule {
                     return Err(());
                 }
                 let value = reg(self, rs2).to_le_bytes();
-                if !self.write_memory(address, &value[..bytes]) {
+                if !self.store(address, &value[..bytes]) {
                     return Err(());
                 }
             }
             // addi.
             0x13 if funct3 == 0 => {
                 let value = reg(self, rs1).wrapping_add(imm_i);
+                set(self, rd, value);
+            }
+            // andi.
+            0x13 if funct3 == 7 => {
+                let value = reg(self, rs1) & imm_i;
+                set(self, rd, value);
+            }
+            // lui.
+            0x37 => {
+                let value = i64::from((word & 0xFFFF_F000) as i32) as u64;
                 set(self, rd, value);
             }
             // fence.i.

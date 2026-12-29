@@ -80,9 +80,9 @@ pub struct DebugFeatures {
 method!(ChipInfo => "chip.info", Observe, Reply<ChipDetail>, "Cores, memory map, flash and debug features.", idempotent = true);
 
 /// Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip.
-/// Chips of the built-in families (STM32F4, STM32N6, nRF52 and RP2040) need no pack; any
-/// other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack
-/// root or given as pack.
+/// Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) need no
+/// pack; any other Cortex-M chip needs its vendor's device family pack, installed in the
+/// CMSIS pack root or given as pack.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChipSearch {

@@ -33,6 +33,9 @@ void Session::connect(Wire wire) {
     case Wire::Jtag:
       wire_.emplace<Jtag>(chain_, swd_options_.idle_cycles, hz_);
       break;
+    case Wire::Rvswd:
+      wire_.emplace<Rvswd>(hz_);
+      break;
   }
 }
 
@@ -55,6 +58,9 @@ Wire Session::wire() const {
   if (std::holds_alternative<Swd>(wire_)) {
     return Wire::Swd;
   }
+  if (std::holds_alternative<Rvswd>(wire_)) {
+    return Wire::Rvswd;
+  }
   return std::holds_alternative<Jtag>(wire_) ? Wire::Jtag : Wire::None;
 }
 
@@ -65,6 +71,9 @@ std::uint32_t Session::set_clock(std::uint32_t hz) {
   }
   if (auto* const jtag = std::get_if<Jtag>(&wire_)) {
     return jtag->set_clock(hz);
+  }
+  if (auto* const rvswd = std::get_if<Rvswd>(&wire_)) {
+    return rvswd->set_clock(hz);
   }
   return WireClock{Swd::kSource, hz}.hz();
 }
@@ -171,6 +180,29 @@ std::optional<std::uint32_t> Session::read_idcode() {
   }
   Watchdog::feed();
   return jtag->read_idcode();
+}
+
+Answer Session::read_module(std::uint8_t address) {
+  auto* const rvswd = std::get_if<Rvswd>(&wire_);
+  if (rvswd == nullptr) {
+    return {.ack = Ack::NoResponse};
+  }
+  Watchdog::feed();
+  const auto value = rvswd->read(address);
+  if (!value) {
+    return {.ack = Ack::ParityError};
+  }
+  return {.ack = Ack::Ok, .value = *value};
+}
+
+Ack Session::write_module(std::uint8_t address, std::uint32_t value) {
+  auto* const rvswd = std::get_if<Rvswd>(&wire_);
+  if (rvswd == nullptr) {
+    return Ack::NoResponse;
+  }
+  Watchdog::feed();
+  rvswd->write(address, value);
+  return Ack::Ok;
 }
 
 Answer Session::access_once(Request request, std::uint32_t data) {

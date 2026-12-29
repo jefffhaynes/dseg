@@ -1,14 +1,15 @@
 //! The Debug Module Interface (DMI): how a debugger reaches a RISC-V Debug Module's
 //! registers.
 //!
-//! [`Dmi`] is the interface the [`DebugModule`](super::DebugModule) drives. Two transports
-//! implement it:
+//! [`Dmi`] is the interface the [`DebugModule`](super::DebugModule) drives. Three
+//! transports implement it:
 //!
 //! - [`JtagDtm`]: the JTAG Debug Transport Module of debug spec 0.13 and 1.0, the usual
 //!   way into RISC-V chips with JTAG pins (ESP32-C3 and C6, GD32VF103, SiFive cores).
 //! - [`MemoryDmi`]: Debug Module registers mapped into memory, four bytes apart, as on
 //!   chips that put the Debug Module behind an Arm APB-AP; the RP2350 does this for its
 //!   Hazard3 cores.
+//! - [`Rvswd`](super::rvswd::Rvswd): the two-wire port of WCH's chips.
 
 use std::time::{Duration, Instant};
 
@@ -41,9 +42,25 @@ pub trait Dmi {
     }
 
     /// Sets the transport up again after the target stopped answering, for transports with
-    /// a state of their own that the target loses with its power.
-    fn reconnect(&mut self) -> Result<()> {
-        Ok(())
+    /// a state of their own that the target loses with its power. Returns false if the
+    /// module has lost its state too, where the transport can tell.
+    fn reconnect(&mut self) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Whether every operation reaches the module exactly once, and long enough after the
+    /// one before for a few instructions in the program buffer to have finished.
+    ///
+    /// The [`DebugModule`](super::DebugModule) then has each access to `data0` start the
+    /// next step of a block transfer, which moves a word with every operation.
+    fn paced(&self) -> bool {
+        false
+    }
+
+    /// The register width of the harts, 32 or 64, if the transport is only found on chips
+    /// with one of them. Otherwise the hart is asked.
+    fn xlen(&self) -> Option<u8> {
+        None
     }
 }
 
@@ -52,8 +69,16 @@ impl<D: Dmi + ?Sized> Dmi for &mut D {
         (**self).run(ops)
     }
 
-    fn reconnect(&mut self) -> Result<()> {
+    fn reconnect(&mut self) -> Result<bool> {
         (**self).reconnect()
+    }
+
+    fn paced(&self) -> bool {
+        (**self).paced()
+    }
+
+    fn xlen(&self) -> Option<u8> {
+        (**self).xlen()
     }
 }
 
@@ -368,7 +393,7 @@ impl<P: Probe> Dmi for JtagDtm<P> {
 
     /// Resets the TAPs on the chain, checks that the same DTM answers and clears a DMI
     /// error left over from before.
-    fn reconnect(&mut self) -> Result<()> {
+    fn reconnect(&mut self) -> Result<bool> {
         self.dmi_selected = false;
         self.chain.reset()?;
         let dtmcs = probe_dtmcs(&mut self.chain, &self.position)?;
@@ -377,7 +402,8 @@ impl<P: Probe> Dmi for JtagDtm<P> {
                 "another RISC-V DTM answers than the one the session was opened on".into(),
             ));
         }
-        self.dmi_reset()
+        self.dmi_reset()?;
+        Ok(true)
     }
 }
 

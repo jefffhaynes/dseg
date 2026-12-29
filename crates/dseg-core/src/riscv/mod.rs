@@ -3,8 +3,9 @@
 //!
 //! A debugger reaches a RISC-V chip's harts through its Debug Module, whose registers it
 //! reads and writes over a [`Dmi`](dmi::Dmi): a JTAG Debug Transport Module
-//! ([`JtagDtm`](dmi::JtagDtm)) on most chips, or memory behind an Arm access port
-//! ([`MemoryDmi`](dmi::MemoryDmi)) on chips such as the RP2350.
+//! ([`JtagDtm`](dmi::JtagDtm)) on most chips, memory behind an Arm access port
+//! ([`MemoryDmi`](dmi::MemoryDmi)) on chips such as the RP2350, or the two-wire port of
+//! WCH's chips ([`Rvswd`](rvswd::Rvswd)).
 //!
 //! [`DebugModule`] does the rest:
 //!
@@ -22,6 +23,7 @@
 
 pub mod dmi;
 pub mod regs;
+pub mod rvswd;
 #[cfg(test)]
 mod tests;
 
@@ -29,8 +31,11 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use dmi::{Dmi, DmiOp};
-use regs::{abstractcs, command, csr, dcsr, dm, dmcontrol, dmstatus, inst, sbcs, trigger};
+use regs::{
+    abstractauto, abstractcs, command, csr, dcsr, dm, dmcontrol, dmstatus, inst, sbcs, trigger,
+};
 
+use crate::memory::write_waiting;
 use crate::{Error, MemoryAccess, Result};
 
 /// A register of a RISC-V hart.
@@ -345,6 +350,9 @@ const S1: u8 = 9;
 /// Most harts [`DebugModule::attach`] looks for.
 pub const MAX_HARTS: u32 = 1024;
 
+/// Fewest units worth setting up a stream for. A stream of reads takes three.
+const MIN_STREAM: usize = 4;
+
 /// Most system bus accesses put in one DMI batch.
 const SBA_CHUNK: usize = 32;
 
@@ -386,6 +394,8 @@ pub struct DebugModule<D> {
     /// An abstract command has taken longer than the DMI operation after it, so results
     /// are read only once a command is known to have finished.
     slow_commands: bool,
+    /// Whether the module has `abstractauto.autoexecdata`, once that is known.
+    autoexec: Option<bool>,
     timeout: Duration,
 }
 
@@ -443,11 +453,15 @@ impl<D: Dmi> DebugModule<D> {
         let sbcs = dmi.read(dm::SBCS)?;
         let has_sba = sbcs::version(sbcs) == 1 && sbcs::asize(sbcs) > 0;
         let progbuf_size = abstractcs::progbufsize(abstract_cs);
+        let hart = HartCache {
+            xlen: dmi.xlen(),
+            ..HartCache::default()
+        };
         Ok(Self {
             dmi,
             version: dmstatus::version(status),
             hart: 0,
-            harts: vec![HartCache::default(); count as usize],
+            harts: vec![hart; count as usize],
             progbuf_size,
             impebreak: status & dmstatus::IMPEBREAK != 0,
             datacount: abstractcs::datacount(abstract_cs),
@@ -456,6 +470,7 @@ impl<D: Dmi> DebugModule<D> {
             sba_wait: 0,
             progbuf: vec![None; progbuf_size],
             slow_commands: false,
+            autoexec: None,
             timeout: Self::DEFAULT_TIMEOUT,
         })
     }
@@ -481,14 +496,17 @@ impl<D: Dmi> DebugModule<D> {
     /// loses that with its power, and the harts then have lost their triggers and `dcsr`
     /// too, which the caller must set again.
     pub fn reconnect(&mut self) -> Result<bool> {
-        self.dmi.reconnect()?;
+        let kept = self.dmi.reconnect()?;
         let (status, was_active) = Self::activate(&mut self.dmi)?;
         self.check_version(status)?;
         self.progbuf.fill(None);
         self.dmi.write(dm::DMCONTROL, self.control(0))?;
+        if self.autoexec == Some(true) {
+            self.dmi.write(dm::ABSTRACTAUTO, 0)?;
+        }
         // A command cut short may have left its error behind.
         self.dmi.write(dm::ABSTRACTCS, abstractcs::CMDERR)?;
-        Ok(was_active)
+        Ok(kept && was_active)
     }
 
     /// Fails if `dmstatus` does not name the debug spec version the module had when the
@@ -748,6 +766,7 @@ impl<D: Dmi> DebugModule<D> {
         for cache in &mut self.harts {
             cache.triggers = None;
         }
+        self.progbuf.fill(None);
         waited
     }
 
@@ -1094,25 +1113,24 @@ impl<D: Dmi> DebugModule<D> {
         let xlen = self.xlen()?;
         let mut count = 0;
         while count < 64 {
-            match self.write_csr(csr::TSELECT, count as u64) {
-                Ok(()) => {}
-                // A hart without triggers may not have tselect at all.
-                Err(Error::Target(_)) if count == 0 => break,
+            match self.has_trigger(count, xlen) {
+                Ok(true) => count += 1,
+                // A hart without triggers may not have their CSRs at all.
+                Ok(false) | Err(Error::Target(_)) => break,
                 Err(e) => return Err(e),
             }
-            if self.read_csr(csr::TSELECT)? != count as u64 {
-                break;
-            }
-            if trigger::type_of(self.read_csr(csr::TDATA1)?, xlen) == 0 {
-                break;
-            }
-            count += 1;
         }
         if count > 0 {
             self.write_csr(csr::TSELECT, 0)?;
         }
         self.cache().triggers = Some(count);
         Ok(count)
+    }
+
+    fn has_trigger(&mut self, slot: usize, xlen: u8) -> Result<bool> {
+        self.write_csr(csr::TSELECT, slot as u64)?;
+        Ok(self.read_csr(csr::TSELECT)? == slot as u64
+            && trigger::type_of(self.read_csr(csr::TDATA1)?, xlen) != 0)
     }
 
     /// Sets trigger `slot` to halt the selected hart on `trigger`, in every privilege
@@ -1450,8 +1468,15 @@ impl<D: Dmi> DebugModule<D> {
 
     fn program_read(&mut self, address: u64, bytes: usize, count: usize) -> Result<Vec<u64>> {
         let xlen = self.program_address(address, bytes, count)?;
+        let program = [
+            inst::load(S1, S0, bytes, xlen),
+            inst::addi(S0, S0, bytes as i32),
+        ];
+        if self.can_stream(&program, xlen, count)? {
+            return self.stream_read(address, bytes, count, &program);
+        }
         self.with_scratch(|this| {
-            this.load_program(&[inst::load(S1, S0, bytes, xlen)])?;
+            this.load_program(&program[..1])?;
             let mut out = Vec::with_capacity(count);
             for i in 0..count {
                 let at = address + (i * bytes) as u64;
@@ -1466,8 +1491,12 @@ impl<D: Dmi> DebugModule<D> {
 
     fn program_write(&mut self, address: u64, bytes: usize, data: &[u64]) -> Result<()> {
         let xlen = self.program_address(address, bytes, data.len())?;
+        let program = [inst::store(S1, S0, bytes), inst::addi(S0, S0, bytes as i32)];
+        if self.can_stream(&program, xlen, data.len())? {
+            return self.stream_write(address, bytes, data, &program);
+        }
         self.with_scratch(|this| {
-            this.load_program(&[inst::store(S1, S0, bytes)])?;
+            this.load_program(&program[..1])?;
             for (i, &value) in data.iter().enumerate() {
                 let at = address + (i * bytes) as u64;
                 // Load s0 with the address, then s1 with the value and run the store.
@@ -1478,6 +1507,120 @@ impl<D: Dmi> DebugModule<D> {
             }
             Ok(())
         })
+    }
+
+    // A stream moves a block with a program that takes the next unit from s1, or leaves it
+    // there, and moves the address in s0 on. Every access to data0 repeats the command
+    // that copies between data0 and s1 and then runs the program.
+
+    /// Whether to move `count` units in a stream with `program`.
+    fn can_stream(&mut self, program: &[u32], xlen: u8, count: usize) -> Result<bool> {
+        let room = self.progbuf_size + usize::from(self.impebreak);
+        if !self.dmi.paced() || xlen != 32 || count < MIN_STREAM || program.len() >= room {
+            return Ok(false);
+        }
+        if self.autoexec.is_none() {
+            // The register only keeps the bits that the module implements.
+            let kept = self.dmi.run(&[
+                DmiOp::Write(dm::ABSTRACTAUTO, abstractauto::DATA0),
+                DmiOp::Read(dm::ABSTRACTAUTO),
+                DmiOp::Write(dm::ABSTRACTAUTO, 0),
+            ])?;
+            self.autoexec = Some(kept[0] == abstractauto::DATA0);
+        }
+        Ok(self.autoexec == Some(true))
+    }
+
+    fn stream_read(
+        &mut self,
+        address: u64,
+        bytes: usize,
+        count: usize,
+        program: &[u32],
+    ) -> Result<Vec<u64>> {
+        self.with_scratch(|this| {
+            this.load_program(program)?;
+            // The first unit goes to s1 as soon as s0 has the address.
+            this.access_register(Register::Gpr(S0).regno(), 32, Some(address), true)?
+                .map_err(|e| memory_error(e, "reading", address))?;
+            // From here on data0 is one unit behind s1. The last two units are taken without
+            // running the program again, which would read beyond the block.
+            let fetch = command::access_register(
+                Register::Gpr(S1).regno(),
+                command::SIZE_32 | command::TRANSFER,
+            );
+            let mut ops = vec![
+                DmiOp::Write(dm::COMMAND, fetch | command::POSTEXEC),
+                DmiOp::Write(dm::ABSTRACTAUTO, abstractauto::DATA0),
+            ];
+            ops.resize(ops.len() + count - 2, DmiOp::Read(dm::DATA0));
+            ops.extend([
+                DmiOp::Write(dm::ABSTRACTAUTO, 0),
+                DmiOp::Read(dm::DATA0),
+                DmiOp::Write(dm::COMMAND, fetch),
+                DmiOp::Read(dm::DATA0),
+            ]);
+            let values = this.stream(ops, address + (bytes * count) as u64, "reading")?;
+            Ok(values.into_iter().map(u64::from).collect())
+        })
+    }
+
+    fn stream_write(
+        &mut self,
+        address: u64,
+        bytes: usize,
+        data: &[u64],
+        program: &[u32],
+    ) -> Result<()> {
+        self.with_scratch(|this| {
+            this.load_program(program)?;
+            this.access_register(Register::Gpr(S0).regno(), 32, Some(address), false)?
+                .map_err(Error::from)?;
+            let store = command::access_register(
+                Register::Gpr(S1).regno(),
+                command::SIZE_32 | command::TRANSFER | command::WRITE | command::POSTEXEC,
+            );
+            let mut units = data
+                .iter()
+                .map(|&value| DmiOp::Write(dm::DATA0, value as u32));
+            let mut ops = Vec::with_capacity(data.len() + 4);
+            ops.extend(units.next());
+            ops.extend([
+                DmiOp::Write(dm::COMMAND, store),
+                DmiOp::Write(dm::ABSTRACTAUTO, abstractauto::DATA0),
+            ]);
+            ops.extend(units);
+            ops.push(DmiOp::Write(dm::ABSTRACTAUTO, 0));
+            this.stream(ops, address + (bytes * data.len()) as u64, "writing")
+                .map(drop)
+        })
+    }
+
+    /// Runs the operations of a stream that should leave s0 at `end`, and returns what they
+    /// read.
+    fn stream(&mut self, mut ops: Vec<DmiOp>, end: u64, doing: &str) -> Result<Vec<u32>> {
+        ops.push(DmiOp::Read(dm::ABSTRACTCS));
+        let mut values = match self.dmi.run(&ops) {
+            Ok(values) => values,
+            Err(e) => {
+                let _ = self.dmi.run(&[
+                    DmiOp::Write(dm::ABSTRACTAUTO, 0),
+                    DmiOp::Write(dm::ABSTRACTCS, abstractcs::CMDERR),
+                ]);
+                return Err(e);
+            }
+        };
+        let cs = self.wait_for_command(values.pop().unwrap_or(0))?;
+        let outcome = self.command_outcome(cs)?;
+        let reached = self.read_gpr(S0, 32)?;
+        outcome.map_err(|e| memory_error(e, doing, reached))?;
+        if reached != end {
+            return Err(Error::Target(format!(
+                "{doing} a block of memory ended at {reached:#010x} instead of {end:#010x}: the \
+                 target missed something the probe sent; check the wires or lower the clock"
+            )));
+        }
+        Ok(values)
     }
 
     /// Clears sticky errors left by a failed access: `cmderr` and the system bus errors.
@@ -1531,6 +1674,40 @@ impl<D: Dmi> MemoryAccess for DebugModule<D> {
     fn write_block_u32(&mut self, address: u64, data: &[u32]) -> Result<()> {
         let values: Vec<u64> = data.iter().map(|&v| u64::from(v)).collect();
         self.write_units(address, 4, &values)
+    }
+
+    fn write_block_u32_waiting(
+        &mut self,
+        address: u64,
+        data: &[u32],
+        status: u64,
+        busy: u32,
+    ) -> Result<()> {
+        let xlen = self.program_address(address, 4, data.len())?;
+        // The status register's address is split into what lui loads and what lw adds, which
+        // is signed.
+        let status_word = status as u32;
+        let upper = status_word.wrapping_add(0x800) & 0xFFFF_F000;
+        let program = [
+            inst::store(S1, S0, 4),
+            inst::addi(S0, S0, 4),
+            inst::lui(S1, upper),
+            inst::load_word(S1, S1, status_word.wrapping_sub(upper) as i32),
+            inst::andi(S1, S1, busy as i32),
+            inst::bnez(S1, -12),
+        ];
+        const MAX_MASK: u32 = 0x7FF;
+        if !address.is_multiple_of(4)
+            || busy > MAX_MASK
+            || !self.can_stream(&program, xlen, data.len())?
+        {
+            return write_waiting(self, address, data, status, busy);
+        }
+        for hart in &mut self.harts {
+            hart.stale_code = true;
+        }
+        let values: Vec<u64> = data.iter().map(|&v| u64::from(v)).collect();
+        self.stream_write(address, 4, &values, &program)
     }
 
     fn read_block_u16(&mut self, address: u64, out: &mut [u16]) -> Result<()> {
