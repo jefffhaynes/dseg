@@ -82,10 +82,10 @@ rotation offsets by LCSC part (U10's included) and moves J1 to the centre of its
 1.6 mm, lead-free HASL, 0.3 mm vias, Economic assembly on the top side, and Confirm Parts Placement, since JLCPCB
 has no 3D model for J2.
 
-Quote of 28 December 2026 for five assembled boards: $7.00 for the boards and $60.86 for assembly ($20.08 parts,
-$27.81 for nine extended parts, $8.24 setup, $1.55 stencil, $1.82 placement, $0.45 placement check, $0.91
-nitrogen reflow), $67.86 before shipping; 3 days for the boards and 3 to 4 for assembly. All 26 parts lines
-matched and were in stock.
+Quote of 29 December 2026 for five assembled boards (after the pour change below; the same as on 28 December):
+$7.00 for the boards and $60.86 for assembly ($20.08 parts, $27.81 for nine extended parts, $8.24 setup, $1.55
+stencil, $1.82 placement, $0.45 placement check, $0.91 nitrogen reflow), $67.86 before shipping; 3 days for the
+boards and 3 to 4 for assembly. All 26 parts lines matched and were in stock.
 
 ## The case
 
@@ -146,14 +146,23 @@ pins could all get out), the USB pair from J1 through U2 to the MCU, and the joi
 pads. U2 was turned 180° to suit the pair, which crosses over once on the bottom layer
 near J1. J1's A1 and A12 ground pins go into the plated shell
 slots instead of vias, which sat too close to the slots. Both outer layers have a GND pour (0.2 mm clearance,
-0.3 mm from the edge, thermal reliefs, dead copper removed). Every ground pad also has its own track to a via
-into the GND plane.
+0.3 mm from the edge, dead copper removed). Every ground pad also has its own track to a via into the GND plane.
+
+**Pour connections (29 December 2026).** The outer pours join ground pads solidly, without thermal reliefs: the
+board is machine-assembled and reflowed, and with each ground pad's own via sitting in the relief gap the spokes
+mostly could not reach anyway. Reliefs stay on the 0402 resistors and capacitors, so both ends of a small part heat
+alike, and on J1, whose plated shell tabs may need a soldering iron. U10's exposed pad got two GND vias (0.3 mm,
+in the pad, like U3's five), since it can make about 0.5 W at full target current. The pours also drop any part
+that hangs on a neck narrower than 0.1 mm, JLCPCB's finest track: that took out the 0.07 mm sliver between R3's
+pads and a few small areas, about 11 mm² on the top and 10 mm² on the bottom (most of it under the target-side
+resistors, which the inner planes still cover). No part, hole or track moved; only the pours and the two vias
+changed. The BOM and placement files are the same as before.
 
 **Waffle's check: no errors.** What is left:
 
 | Warning | Count | Why it stays |
 |---|---|---|
-| Starved thermal relief | 29 | small GND pads where only one spoke of the outer pour reaches them; each has its own track to the GND plane |
+| Starved thermal relief | 20 | 0402 and J1 ground pads, which keep their reliefs, where only one spoke or none reaches the pour; each has its own track to the GND plane |
 | Unrouted | 2 | U2's pins 1 to 6 and 3 to 4 are joined inside the part (ST's USBLC6-2 datasheet, page 1), so the USB lines run through it |
 | Symbol and footprint pins | 2 | J1 and Y1 carry Rev B's pin naming (J1's symbol pins by name, Y1's fourth pad unnamed); every pad still has its net |
 
@@ -164,7 +173,8 @@ Waffle, and the via rule now asks for 0.3 mm. The closest holes are now 0.2 mm a
 via hole-to-hole minimum, and the 0.075 mm rings are what JLCPCB's 0.3/0.45 mm via gives (Waffle lists each as a
 hint). One 3.3 V via beside U3's pin 21 moved 0.05 mm left so its hole stays 0.1 mm off the pad.
 
-Two rules were added for this board: vias in U3's exposed pad are allowed (the five thermal vias of the maker's
-land pattern), and the top pour may leave a pad without spokes, since every such pad has its own via. Passive parts carry no silk names: at 1 mm, JLCPCB's smallest legible text, there
+Three rules were added for this board: vias in the exposed pads of U3 and U10 are allowed (U3's five thermal vias
+of the maker's land pattern and U10's two), the top pour may leave a pad without spokes, since every such pad
+has its own via, and the 0402 parts and J1 keep thermal reliefs where everything else joins the pours solidly. Passive parts carry no silk names: at 1 mm, JLCPCB's smallest legible text, there
 isn't room for them between 0402 parts. The ICs, connectors and D2 keep theirs where Waffle found room (D1, TC1, U5, U7,
 U10 and U11 have none); Waffle's assembly drawing has every designator.
