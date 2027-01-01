@@ -3,8 +3,10 @@
 use dseg_core::MemoryAccess;
 use dseg_core::chips;
 use dseg_core::flash::{self, Outcome, Phase, ProgramOptions, Progress};
-use dseg_core::sim::{Nrf52Sim, Rp2040Sim, SharedSim, SimChip, SimTarget, Stm32F4Sim, XipState};
-use dseg_core::target::{AttachOptions, Target};
+use dseg_core::sim::{
+    Imxrt1060Sim, Nrf52Sim, Rp2040Sim, SharedSim, SimChip, SimTarget, Stm32F4Sim, XipState,
+};
+use dseg_core::target::{AttachOptions, MemoryKind, Target};
 
 fn attach(chip: SimChip) -> (SharedSim, Target<SharedSim>) {
     let sim = SharedSim::new(SimTarget::with_chip(chip));
@@ -56,6 +58,13 @@ fn rp2040(sim: &SharedSim) -> Rp2040Sim {
     match sim.lock().chip() {
         SimChip::Rp2040(chip) => chip.clone(),
         other => panic!("not an RP2040: {other:?}"),
+    }
+}
+
+fn imxrt(sim: &SharedSim) -> Imxrt1060Sim {
+    match sim.lock().chip() {
+        SimChip::Imxrt1060(chip) => chip.clone(),
+        other => panic!("not an i.MX RT1060: {other:?}"),
     }
 }
 
@@ -318,6 +327,191 @@ fn rp2040_programs_through_the_boot_rom() {
     assert_eq!(chip.flash.erases, [(0x1000_0000, 0x1000)]);
     assert_eq!(chip.flash.bytes(0x1000_0000, second.len()), second);
     assert_eq!(chip.flash.bytes(0x1000_0300, 0x100), image[0x200..0x300]);
+}
+
+/// An RT1062 changed by `change`.
+fn imxrt_with(change: impl FnOnce(&mut Imxrt1060Sim)) -> SimChip {
+    let mut chip = Imxrt1060Sim::new();
+    change(&mut chip);
+    SimChip::Imxrt1060(chip)
+}
+
+/// The RAM regions of an RT1062 whose `GPR16` and `GPR17` hold `gpr`, as (start, KiB).
+fn imxrt_ram(gpr: [u32; 2]) -> Vec<(u64, u64)> {
+    let (sim, target) = attach(imxrt_with(|chip| chip.gpr = gpr));
+    assert!(imxrt(&sim).misuse.is_empty());
+    let regions = target.description().memory.iter();
+    regions
+        .filter(|r| r.kind == MemoryKind::Ram)
+        .map(|r| (r.start, r.size / 1024))
+        .collect()
+}
+
+#[test]
+fn imxrt1062_is_identified_with_its_ram_split() {
+    let (_, target) = attach(SimChip::Imxrt1060(Imxrt1060Sim::new()));
+    let d = target.description();
+    assert_eq!(d.name, "MIMXRT1061/1062");
+    assert_eq!(d.family.as_deref(), Some("mimxrt1060"));
+    assert_eq!(d.cores[0].core_type, "Cortex-M7");
+    assert_eq!(d.cores[0].breakpoints, 8);
+    let flash = d.memory.iter().find(|r| r.kind == MemoryKind::Flash);
+    let flash = flash.expect("a flash region");
+    assert_eq!((flash.start, flash.erase_size), (0x6000_0000, Some(4096)));
+    assert!(d.guarded.iter().any(|g| g.overlaps(0x401F_4000, 4)));
+
+    // The fuses' split, then one the firmware chose: 64 KiB ITCM and 448 KiB DTCM.
+    let ocram2 = (0x2020_0000, 512);
+    assert_eq!(
+        imxrt_ram([0x0020_0003, 0xFAAA_AAAA]),
+        [(0, 128), (0x2000_0000, 128), ocram2, (0x2028_0000, 256)]
+    );
+    assert_eq!(
+        imxrt_ram([0x0020_0007, 0xFAAA_AAAA]),
+        [(0, 64), (0x2000_0000, 448), ocram2]
+    );
+}
+
+#[test]
+fn imxrt1062_is_identified_with_module_clocks_stopped() {
+    let (sim, target) = attach(imxrt_with(|chip| chip.clock_gates = [0; 8]));
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert_eq!(target.description().name, "MIMXRT1061/1062");
+}
+
+#[test]
+fn an_rt1064_is_not_taken_for_an_rt1062() {
+    let chip = || imxrt_with(|chip| chip.ocotp_cfg3 = 1 << 20);
+    let (_, target) = attach(chip());
+    assert_eq!(target.description().name, "Cortex-M7 (unknown chip)");
+
+    let options = AttachOptions {
+        chip: Some("MIMXRT1062CVL5B".into()),
+        ..AttachOptions::default()
+    };
+    let sim = SharedSim::new(SimTarget::with_chip(chip()));
+    assert!(Target::attach(sim, &options).is_err());
+    let sim = SharedSim::new(SimTarget::with_chip(
+        SimChip::Imxrt1060(Imxrt1060Sim::new()),
+    ));
+    assert!(Target::attach(sim, &options).is_ok());
+}
+
+/// A boot program and a signed firmware image, each in its own file and at its own
+/// address, as Zephyr builds for MCUboot have them.
+#[test]
+fn imxrt1062_programs_through_the_boot_rom() {
+    let (sim, mut target) = attach(SimChip::Imxrt1060(Imxrt1060Sim::new()));
+    let boot = pattern(40_000, 3);
+    let (outcome, _) = program(
+        &mut target,
+        &[(0x6000_0000, &boot)],
+        ProgramOptions::default(),
+    )
+    .unwrap();
+    assert!(outcome.verified);
+    assert_eq!(outcome.sectors_erased, 0, "the flash chip was blank");
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert_eq!(chip.flash.bytes(0x6000_0000, boot.len()), boot);
+    assert_eq!(chip.rtwdog_cs & 0x80, 0, "the watchdog is off");
+    assert_eq!(chip.rom_calls[..3], ["get_config", "init", "clear_cache"]);
+
+    let firmware = pattern(70_000, 9);
+    program(
+        &mut target,
+        &[(0x6002_0000, &firmware)],
+        ProgramOptions::default(),
+    )
+    .unwrap();
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert_eq!(chip.flash.bytes(0x6002_0000, firmware.len()), firmware);
+    assert_eq!(chip.flash.bytes(0x6000_0000, boot.len()), boot);
+    assert!(chip.flash.erases.is_empty());
+
+    // Sectors that change are erased first; the rest of them is kept.
+    let patch = pattern(300, 77);
+    program(
+        &mut target,
+        &[(0x6002_1000, &patch)],
+        ProgramOptions::default(),
+    )
+    .unwrap();
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert_eq!(chip.flash.erases, [(0x6002_1000, 0x1000)]);
+    assert_eq!(chip.flash.bytes(0x6002_1000, patch.len()), patch);
+    assert_eq!(
+        chip.flash.bytes(0x6002_1000 + 300, 1000),
+        firmware[0x1000 + 300..0x1000 + 1300]
+    );
+}
+
+#[test]
+fn imxrt1062_erases_all_of_the_flash_chip_and_no_more() {
+    let (sim, mut target) = attach(SimChip::Imxrt1060(Imxrt1060Sim::with_flash(1 << 20)));
+    if let SimChip::Imxrt1060(chip) = sim.lock().chip_mut() {
+        chip.flash.load(0x600F_FF00, &[0; 256]);
+    }
+    let options = ProgramOptions {
+        erase_all: true,
+        ..ProgramOptions::default()
+    };
+    let image = pattern(5000, 1);
+    program(&mut target, &[(0x6000_0000, &image)], options).unwrap();
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    let erased: u32 = chip.flash.erases.iter().map(|(_, len)| len).sum();
+    assert_eq!(erased, 1 << 20);
+    assert_eq!(chip.flash.bytes(0x600F_FF00, 256), [0xFF; 256]);
+    assert_eq!(chip.flash.bytes(0x6000_0000, image.len()), image);
+}
+
+#[test]
+fn imxrt1062_programs_flash_chips_with_larger_pages() {
+    let (sim, mut target) = attach(imxrt_with(|chip| chip.page_size = 512));
+    let image = pattern(3000, 5);
+    program(
+        &mut target,
+        &[(0x6000_0300, &image)],
+        ProgramOptions::default(),
+    )
+    .unwrap();
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert_eq!(chip.flash.bytes(0x6000_0300, image.len()), image);
+}
+
+#[test]
+fn imxrt1062_images_past_the_end_of_the_flash_chip_are_refused() {
+    let (sim, mut target) = attach(SimChip::Imxrt1060(Imxrt1060Sim::with_flash(1 << 20)));
+    let err = program(
+        &mut target,
+        &[(0x6000_0000, &[1; 16]), (0x600F_FFF8, &[1; 16])],
+        ProgramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ends at 0x600fffff"), "{err}");
+    let chip = imxrt(&sim);
+    assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+    assert!(chip.flash.program_log.is_empty());
+}
+
+#[test]
+fn imxrt1062_without_a_flash_chip_says_so() {
+    let (_, mut target) = attach(imxrt_with(|chip| chip.flash_fitted = false));
+    let err = program(
+        &mut target,
+        &[(0x6000_0000, &[1; 16])],
+        ProgramOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("could not find a flash chip"),
+        "{err}"
+    );
 }
 
 #[test]

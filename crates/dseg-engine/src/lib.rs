@@ -82,8 +82,8 @@ pub use types::*;
 /// The simulator, for tests and for developing clients without hardware.
 pub mod sim {
     pub use dseg_core::sim::{
-        Nrf52Sim, Rp2040Sim, RunMode, SharedSim, SimChip, SimFlash, SimTarget, SimWdt, Stm32F4Sim,
-        XipState,
+        Imxrt1060Sim, Nrf52Sim, Rp2040Sim, RunMode, SharedSim, SimChip, SimFlash, SimTarget,
+        SimWdt, Stm32F4Sim, XipState,
     };
 
     /// The RISC-V simulator: a Debug Module and its harts, for

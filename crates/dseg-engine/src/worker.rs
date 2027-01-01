@@ -751,6 +751,7 @@ impl ArmContext {
                         .set_reset(false)
                         .map_err(|e| self.convert(e))?;
                     std::thread::sleep(Duration::from_millis(10));
+                    self.reconnect_if_debug_was_reset()?;
                 }
                 if kind == ResetKind::Halt {
                     self.cores[0].reset_halt = true;
@@ -773,6 +774,21 @@ impl ArmContext {
             state: self.snapshot(),
             restarted_from: None,
         })
+    }
+
+    /// Connects again and sets up the cores again if the reset line, just released, resets
+    /// the chip's debug port too.
+    fn reconnect_if_debug_was_reset(&mut self) -> Result<()> {
+        const CDBGPWRUPACK: u32 = 1 << 29;
+        let status = self
+            .target
+            .debug_port()
+            .read_dp(dseg_core::adi::DpRegister::CTRL_STAT);
+        if status.is_ok_and(|status| status & CDBGPWRUPACK != 0) {
+            return Ok(());
+        }
+        self.target.reconnect().map_err(|e| self.convert(e))?;
+        (0..self.cores.len()).try_for_each(|index| self.read_status(index).map(drop))
     }
 
     /// The reset of a chip that a reset would lock out: halts every core, then starts core

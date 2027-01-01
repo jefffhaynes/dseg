@@ -56,8 +56,7 @@ impl Default for EngineConfig {
 pub struct SessionOptions {
     /// Chip name to use instead of detection, such as `nRF52840` or `STM32L476RG`.
     ///
-    /// Names of the built-in families (STM32F4, STM32N6, nRF52, RP2040, CH32V305) use their
-    /// hand-written support. Any other name is looked up in CMSIS-Packs: first those in
+    /// Names of the built-in families ([`BUILT_IN_FAMILIES`]) use their hand-written support. Any other name is looked up in CMSIS-Packs: first those in
     /// [`packs`](Self::packs), then those installed in the CMSIS pack root
     /// ([`dseg_pack::pack_root`]). A device found in a pack listed in `packs` wins over a
     /// built-in family, so a pack can stand in for the built-in support.
@@ -768,7 +767,16 @@ const CH32V305: &str = "CH32V305";
 
 /// The chip families the engine knows itself, as their names are written. Their chips need
 /// no CMSIS-Pack; every other chip named in [`SessionOptions::chip`] is looked up in packs.
-pub const BUILT_IN_FAMILIES: &[&str] = &["STM32F4", "STM32N6", "nRF52", "RP2040", CH32V305];
+pub const BUILT_IN_FAMILIES: &[&str] = &[
+    "STM32F4",
+    "STM32N6",
+    "nRF52",
+    "RP2040",
+    "MIMXRT1060",
+    "MIMXRT1061",
+    "MIMXRT1062",
+    CH32V305,
+];
 
 /// The built-in family that the chip named `chip` belongs to, if any.
 pub fn built_in_family(chip: &str) -> Option<&'static str> {

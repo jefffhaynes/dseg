@@ -224,7 +224,7 @@ export type ChipMatchesReply = {
   truncated: boolean;
 };
 
-/** Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack. */
+/** Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1061, MIMXRT1062 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack. */
 export type ChipSearch = {
   /** The most chips to list. Defaults to 20. */
   limit?: number | null;
@@ -1729,7 +1729,7 @@ export type SessionLoadImage = {
 export type SessionOpen = {
   /** Halt the core when it takes any fault, so that the fault and the state that led to it can be examined and core.run_until can stop on it. While the session is open the firmware's own fault handlers then never run, such as a panic handler that logs over RTT or recovery through a watchdog reset; pass false for firmware that relies on them. Left out: true. */
   catch_faults?: boolean | null;
-  /** Chip name, such as "STM32F407VG" or "nRF52840". Left out, the chip is detected from its debug registers. Chips outside the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) are described by CMSIS-Packs: chip.search finds their names. "CH32V305" has to be given for that chip, and opens it over WCH's two-wire debug port, which takes a probe-hs. "riscv" opens a RISC-V chip over JTAG, with each hart of its Debug Module as a core. */
+  /** Chip name, such as "STM32F407VG" or "nRF52840". Left out, the chip is detected from its debug registers. Chips outside the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1061, MIMXRT1062 and CH32V305) are described by CMSIS-Packs: chip.search finds their names. "CH32V305" has to be given for that chip, and opens it over WCH's two-wire debug port, which takes a probe-hs. "riscv" opens a RISC-V chip over JTAG, with each hart of its Debug Module as a core. */
   chip?: string | null;
   /** How to connect: "attach" leaves the core running, "halt" halts it where it is, "reset_halt" resets it and halts at the reset vector. */
   connect?: ConnectMode;

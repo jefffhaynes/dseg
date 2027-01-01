@@ -26,7 +26,9 @@
 //! - Some code does run, natively: resuming the core at an entry point of the flash copy
 //!   routine in [`crate::flash::stub`] (when that routine is in simulated RAM) carries out
 //!   the copy, and resuming it at a boot ROM function of the chip model runs that
-//!   function. Both then return to LR and halt, whatever the [`RunMode`].
+//!   function. Both then return to LR and halt, whatever the [`RunMode`]. The code of the
+//!   i.MX RT1060 flash driver always runs as in [`RunMode::Execute`], and its calls into the
+//!   boot ROM run natively.
 //!
 //! [`SimTarget::with_chip`] adds a chip model from [`chips`]: identification registers,
 //! a flash controller and, for the RP2040, a multi-drop debug port that answers only after
@@ -62,7 +64,9 @@ mod thumb;
 pub mod wch;
 
 use chips::CoreConfig;
-pub use chips::{Nrf52Sim, Rp2040Sim, SimChip, SimFlash, SimWdt, Stm32F4Sim, XipState};
+pub use chips::{
+    Imxrt1060Sim, Nrf52Sim, Rp2040Sim, SimChip, SimFlash, SimWdt, Stm32F4Sim, XipState,
+};
 
 /// DPIDR reported by the simulated debug port: an Arm SW-DP, DPv1.
 pub const SIM_DPIDR: u32 = 0x2BA0_1477;
@@ -321,13 +325,20 @@ impl SimTarget {
     /// flash. The probe keeps working.
     pub fn power_off(&mut self) {
         self.powered = false;
+        self.reset_debug();
+        self.memory.retain(|&address, _| address < 0x2000_0000);
+    }
+
+    /// Returns the debug port and the core's debug registers to how they power up.
+    fn reset_debug(&mut self) {
+        self.out_of_step = true;
         self.ctrl_stat = 0;
         self.select = 0;
         self.csw = 0;
         self.tar = 0;
         self.core = SimCore::default();
         self.fpb_enabled = false;
-        self.memory.retain(|&address, _| address < 0x2000_0000);
+        self.memory.retain(|&address, _| address < 0xE000_0000);
     }
 
     /// Gives the target power again: the core starts from its reset vector, and the debug
@@ -570,6 +581,9 @@ impl SimTarget {
             return self.fault();
         }
         let word = address & !3;
+        if self.chip.faults(word) {
+            return self.fault();
+        }
         let value = match access {
             Access::Read => self.mem_read(word),
             Access::Write(v) => {
@@ -706,11 +720,12 @@ impl SimTarget {
             }
         } else if was_halted {
             let known = self.run_known_code();
-            if known.is_none() && self.run_mode == RunMode::FreeRun {
+            let execute = self.run_mode == RunMode::Execute || self.at_driver_code();
+            if known.is_none() && !execute && self.run_mode == RunMode::FreeRun {
                 self.core.halted = false;
                 return;
             }
-            if known.is_none() && self.run_mode == RunMode::Execute {
+            if known.is_none() && execute {
                 self.record_call();
                 self.core.halted = false;
                 let stop = self.execute(EXECUTE_BUDGET);
@@ -722,7 +737,7 @@ impl SimTarget {
                 Outcome::Returned(r0) => {
                     self.core.regs[0] = r0;
                     self.core.regs[15] = self.core.regs[14] & !1;
-                    self.core.dfsr |= dfsr::BKPT;
+                    self.enter_debug(dfsr::BKPT);
                 }
                 Outcome::Hung => self.core.halted = false,
             }
@@ -768,16 +783,29 @@ impl SimTarget {
             (stub::COPY_WAIT_SET, Wait::Bit0Set),
             (stub::COPY_WAIT_CLEAR16, Wait::Bit16Clear),
         ] {
-            let base = pc.wrapping_sub(offset);
-            let loaded = (0..stub::CODE.len() as u32)
-                .all(|i| self.peek(base.wrapping_add(4 * i)) == stub::CODE[i as usize]);
-            if loaded {
+            if self.is_loaded(&stub::CODE, pc.wrapping_sub(offset)) {
                 return Some(self.copy_words(args, wait));
             }
         }
         self.chip
-            .call(pc, args, &self.memory)
+            .call(pc, args, &mut self.memory)
             .map(Outcome::Returned)
+    }
+
+    /// Whether `code` is in memory at `base`.
+    fn is_loaded(&self, code: &[u32], base: u32) -> bool {
+        (0..)
+            .zip(code)
+            .all(|(i, &word)| self.peek(base.wrapping_add(4 * i)) == word)
+    }
+
+    /// Whether PC is at an entry point of the code that the chip's flash driver loads.
+    fn at_driver_code(&self) -> bool {
+        let (code, entries) = self.chip.driver_code();
+        let pc = self.core.regs[15] & !1;
+        entries
+            .iter()
+            .any(|entry| self.is_loaded(code, pc.wrapping_sub(*entry)))
     }
 
     /// What the flash copy routine does with `[destination, source, bytes, status]`.
@@ -903,7 +931,8 @@ impl Probe for SimTarget {
         if self.connected.is_none() {
             return Err(Error::ProbeStatus(Status::NotConnected));
         }
-        if !self.powered || self.out_of_step {
+        let held_in_reset = self.reset_asserted && self.config.reset_includes_debug;
+        if !self.powered || self.out_of_step || held_in_reset {
             return Err(Error::Ack {
                 ack: Ack::NoResponse,
                 completed: 0,
@@ -955,6 +984,9 @@ impl Probe for SimTarget {
 
     fn set_reset(&mut self, asserted: bool) -> Result<()> {
         self.plugged_in()?;
+        if self.reset_asserted != asserted && self.config.reset_includes_debug {
+            self.reset_debug();
+        }
         if self.reset_asserted && !asserted {
             self.system_reset();
         }

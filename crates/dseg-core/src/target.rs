@@ -5,9 +5,8 @@
 //! registers, flash) lives in [`crate::chips`]; a chip that no family recognises is still
 //! usable as a generic Cortex-M with the architectural memory map.
 
-use std::time::Duration;
-
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::adi::{ApAddress, DebugPort, DpIdr, MemAp};
 use crate::chips::{self, ChipDefinition};
@@ -158,7 +157,10 @@ pub struct AttachOptions {
     /// to have the core the description names.
     pub definition: Option<Arc<ChipDefinition>>,
     /// Hold the reset line while connecting, for targets whose firmware disables the debug
-    /// pins or sleeps too deeply to attach.
+    /// pins or sleeps too deeply to attach. On a chip whose reset line also resets its debug
+    /// port, such as the i.MX RT1060, the connection is made as soon as reset is released
+    /// instead, and the chip is then reset once more from there. Firmware that closes debug
+    /// access within a few milliseconds of starting can still win that race.
     pub connect_under_reset: bool,
 }
 
@@ -173,6 +175,10 @@ pub struct Target<P> {
 
 /// How long to wait for the debug power domain.
 const POWER_UP_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How long a chip has to answer after its reset line is released, when it did not answer
+/// while the line was held.
+const OUT_OF_RESET_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How long to leave a chip after releasing its reset line before talking to it again.
 const RESET_SETTLE: Duration = Duration::from_millis(10);
@@ -229,16 +235,29 @@ impl<P: Probe> Target<P> {
 
     /// The steps of [`attach`](Self::attach) after the probe is set up.
     fn connect(&mut self, options: &AttachOptions) -> Result<()> {
-        let (idr, selected) = chips::connect(&mut self.dp)?;
+        let mut held_in_reset = options.connect_under_reset;
+        let connected = match chips::connect(&mut self.dp) {
+            Err(Error::NoTarget(_)) if held_in_reset => {
+                held_in_reset = false;
+                self.connect_out_of_reset()
+            }
+            connected => connected,
+        };
+        let (idr, selected) = connected?;
         self.description.dpidr = idr;
         self.selected = selected;
         self.dp.power_up(POWER_UP_TIMEOUT)?;
+        if options.connect_under_reset && !held_in_reset {
+            self.halt_early()?;
+        }
         let definition = options.definition.as_deref();
         if let Err(e) = self.find_cores(options.chip.as_deref(), definition) {
             return Err(chips::explain_core_fault(self, e));
         }
-        if options.connect_under_reset {
+        if held_in_reset {
             self.release_reset_halted()?;
+        } else if options.connect_under_reset {
+            self.core(0)?.reset_and_halt()?;
         }
         let identity = match definition {
             Some(definition) => chips::identify_defined(self, definition)?,
@@ -253,6 +272,33 @@ impl<P: Probe> Target<P> {
         self.description.source = identity.source;
         self.description.memory.sort_by_key(|region| region.start);
         Ok(())
+    }
+
+    /// Releases the reset line of a chip whose debug port does not answer while it is held,
+    /// and connects as soon as it does.
+    fn connect_out_of_reset(&mut self) -> Result<(DpIdr, Option<u32>)> {
+        self.dp.probe().set_reset(false)?;
+        let released = Instant::now();
+        loop {
+            match chips::connect(&mut self.dp) {
+                Err(Error::NoTarget(_)) if released.elapsed() < OUT_OF_RESET_TIMEOUT => {}
+                connected => return connected,
+            }
+        }
+    }
+
+    /// Halts the core without finding out about it first, so that as little of the firmware
+    /// runs as possible.
+    fn halt_early(&mut self) -> Result<()> {
+        let ap = match self.selected {
+            Some(_) => ApAddress::V1(0),
+            None => chips::core_ap(self)?,
+        };
+        match CortexM::new(MemAp::new(&mut self.dp, ap)).halt() {
+            // The steps that follow say more about what is wrong.
+            Err(Error::Ack { .. } | Error::Timeout(_)) => self.dp.clear_sticky_errors(),
+            halted => halted,
+        }
     }
 
     /// Connects again to a target that stopped answering: resets the wire protocol, which

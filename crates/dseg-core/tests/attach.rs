@@ -2,7 +2,7 @@
 //! against the simulator.
 
 use dseg_core::cortex_m::{DEMCR_VC_CORERESET, DHCSR_C_DEBUGEN, VectorCatch, dfsr, fpb};
-use dseg_core::sim::{SharedSim, SimTarget};
+use dseg_core::sim::{Imxrt1060Sim, SharedSim, SimChip, SimTarget};
 use dseg_core::target::{AttachOptions, Target};
 
 const DHCSR: u32 = 0xE000_EDF0;
@@ -36,6 +36,42 @@ fn connecting_under_reset_halts_before_the_firmware_runs() {
         0,
         "reset catch is put back as it was"
     );
+}
+
+/// On the i.MX RT1060, nothing answers while the reset line is held, and releasing it lets
+/// the core run with no reset catch set.
+#[test]
+fn connecting_under_a_reset_that_includes_debug_halts_on_the_first_instruction() {
+    let mut target = SimTarget::with_chip(SimChip::Imxrt1060(Imxrt1060Sim::new()));
+    target.poke(0x4, 0x0000_0101);
+    let sim = SharedSim::new(target);
+    let options = AttachOptions {
+        connect_under_reset: true,
+        ..Default::default()
+    };
+    let target = Target::attach(sim.clone(), &options).unwrap();
+    assert_eq!(target.description().family.as_deref(), Some("mimxrt1060"));
+    let mut sim = sim.lock();
+    assert!(!sim.reset_asserted());
+    assert_eq!(sim.resets, 2, "the reset line, then a reset with a catch");
+    assert!(sim.is_halted());
+    assert_eq!(sim.core_register(15), 0x0000_0100);
+    assert_ne!(sim.bus_read(DFSR) & dfsr::VCATCH, 0);
+    assert_eq!(sim.bus_read(DEMCR) & DEMCR_VC_CORERESET, 0);
+}
+
+#[test]
+fn connecting_under_reset_to_nothing_releases_the_reset() {
+    let sim = sim();
+    sim.lock().power_off();
+    let options = AttachOptions {
+        connect_under_reset: true,
+        ..Default::default()
+    };
+    let error = Target::attach(sim.clone(), &options).unwrap_err();
+    assert!(matches!(error, dseg_core::Error::NoTarget(_)), "{error}");
+    assert!(!sim.lock().reset_asserted());
+    assert!(!sim.lock().is_connected());
 }
 
 #[test]

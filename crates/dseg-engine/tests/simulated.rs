@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use dseg_engine::sim::SimTarget;
+use dseg_engine::sim::{Imxrt1060Sim, SimChip, SimTarget};
 use dseg_engine::{
     CoreId, Engine, EngineConfig, Error, EventKind, FaultKind, HaltReason, MemoryKind, Register,
     ResetKind, RunState, Session, SessionOptions, Simulator, WatchKind,
@@ -483,6 +483,33 @@ async fn a_held_reset_lasts_until_the_next_reset_or_resume() {
     let state = session.reset(ResetKind::Halt).await.unwrap();
     assert_eq!(state.cores[0].halt_reason, Some(HaltReason::ResetCatch));
     assert!(!sim.sim.lock().reset_asserted());
+}
+
+/// The i.MX RT1060's reset line also resets its debug port, which takes the connection and
+/// the core's breakpoints with it.
+#[tokio::test]
+async fn a_held_reset_that_includes_debug_is_recovered_from() {
+    let engine = engine();
+    let chip = SimChip::Imxrt1060(Imxrt1060Sim::new());
+    let sim = engine.add_simulator(SimTarget::with_chip(chip));
+    let session = engine
+        .open(&sim.id, SessionOptions::default())
+        .await
+        .unwrap();
+    session.set_breakpoint(CORE, 0x6000_2000).await.unwrap();
+    for (kind, run) in [
+        (ResetKind::Halt, RunState::Halted),
+        (ResetKind::Run, RunState::Running),
+    ] {
+        session.reset(ResetKind::Hold).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let state = session.reset(kind).await.unwrap();
+        assert_eq!(state.cores[0].run, run);
+        assert!(!sim.sim.lock().reset_asserted());
+        // FPB revision 2 holds the address with an enable bit.
+        assert_eq!(sim.sim.lock().bus_read(0xE000_2008), 0x6000_2001);
+        assert_eq!(sim.sim.lock().bus_read(0xE000_2000) & 1, 1);
+    }
 }
 
 #[tokio::test]

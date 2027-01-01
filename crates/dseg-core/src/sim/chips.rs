@@ -13,6 +13,9 @@
 //! - [`Rp2040Sim`]: RP2040 `CHIP_ID`, a multi-drop debug port, a boot ROM function table
 //!   whose flash functions run natively, an external QSPI flash behind XIP, and the
 //!   watchdog's and DMA channels' control registers, which a system reset leaves alone.
+//! - [`Imxrt1060Sim`]: i.MX RT1062 `DIGPROG`, the watchdog and the bypassed PLLs of a chip
+//!   fresh out of reset, and a boot ROM whose FlexSPI NOR functions run natively on an
+//!   external flash. Its reset line also resets the debug port.
 //! - [`SimChip::Stm32N6`]: the STM32N6 debug port (DPv2 with `TARGETID`) and its access
 //!   ports: an APB-AP first, the Cortex-M55 behind access port 1. Memory is plain RAM.
 
@@ -30,6 +33,8 @@ pub enum SimChip {
     Nrf52(Nrf52Sim),
     /// An RP2040.
     Rp2040(Rp2040Sim),
+    /// An i.MX RT1060.
+    Imxrt1060(Imxrt1060Sim),
     /// An STM32N6 in development boot.
     Stm32N6,
 }
@@ -52,6 +57,9 @@ pub(crate) struct CoreConfig {
     pub core_ap_idr: u32,
     /// `IDR` of other access ports, whose other registers read as zero.
     pub other_aps: &'static [(u8, u32)],
+    /// The reset line resets the debug port and the core's debug registers too, so that
+    /// nothing answers while it is held.
+    pub reset_includes_debug: bool,
 }
 
 /// A Cortex-M4F with FPB revision 1 (six code comparators) and four DWT comparators.
@@ -66,6 +74,7 @@ pub(crate) const CORTEX_M4F: CoreConfig = CoreConfig {
     core_ap: 0,
     core_ap_idr: super::SIM_AP_IDR,
     other_aps: &[],
+    reset_includes_debug: false,
 };
 
 /// An STM32N6: a Cortex-M55 r1p1 with FPB revision 2 (eight code comparators) and four
@@ -82,6 +91,20 @@ pub(crate) const STM32N6: CoreConfig = CoreConfig {
     core_ap: crate::chips::stm32n6::CORE_AP,
     core_ap_idr: 0x8477_0001,
     other_aps: &[(0, 0x5477_0002), (2, 0x9477_0004)],
+    reset_includes_debug: false,
+};
+
+/// An i.MX RT1062: a Cortex-M7 r1p1 with FPB revision 2 (eight code comparators) and four
+/// DWT comparators.
+pub(crate) const IMXRT1060: CoreConfig = CoreConfig {
+    dpidr: 0x0BD1_1477,
+    cpuid: 0x411F_C271,
+    fp_ctrl: 0x1000_0080,
+    dwt_ctrl: 0x4000_0000,
+    mvfr0: 0x1011_0221,
+    core_ap_idr: 0x0477_0001,
+    reset_includes_debug: true,
+    ..CORTEX_M4F
 };
 
 impl SimChip {
@@ -99,6 +122,7 @@ impl SimChip {
                 targetsel: Some(Rp2040Sim::TARGETSEL_CORE0),
                 ..CORTEX_M4F
             },
+            SimChip::Imxrt1060(_) => IMXRT1060,
             SimChip::Stm32N6 => STM32N6,
             _ => CORTEX_M4F,
         }
@@ -111,6 +135,15 @@ impl SimChip {
             SimChip::Stm32F4(chip) => chip.read(address),
             SimChip::Nrf52(chip) => chip.read(address),
             SimChip::Rp2040(chip) => chip.read(address),
+            SimChip::Imxrt1060(chip) => chip.read(address),
+        }
+    }
+
+    /// Whether an access to `address` ends in a bus fault.
+    pub(crate) fn faults(&self, address: u32) -> bool {
+        match self {
+            SimChip::Imxrt1060(chip) => chip.faults(address),
+            _ => false,
         }
     }
 
@@ -121,6 +154,7 @@ impl SimChip {
             SimChip::Stm32F4(chip) => chip.write(address, value),
             SimChip::Nrf52(chip) => chip.write(address, value),
             SimChip::Rp2040(chip) => chip.write(address, value),
+            SimChip::Imxrt1060(chip) => chip.write(address, value),
         }
     }
 
@@ -129,10 +163,11 @@ impl SimChip {
         &mut self,
         pc: u32,
         args: [u32; 4],
-        ram: &BTreeMap<u32, u32>,
+        ram: &mut BTreeMap<u32, u32>,
     ) -> Option<u32> {
         match self {
             SimChip::Rp2040(chip) => chip.call(pc, args, ram),
+            SimChip::Imxrt1060(chip) => chip.call(pc, args, ram),
             _ => None,
         }
     }
@@ -144,6 +179,16 @@ impl SimChip {
             SimChip::Stm32F4(chip) => chip.reset(),
             SimChip::Nrf52(chip) => chip.reset(),
             SimChip::Rp2040(chip) => chip.reset(),
+            SimChip::Imxrt1060(chip) => chip.reset(),
+        }
+    }
+
+    /// Code the chip's flash driver runs on the target, and the offsets of its entry points.
+    pub(crate) fn driver_code(&self) -> (&'static [u32], &'static [u32]) {
+        use crate::chips::imxrt1060::{CODE, DISABLE_RTWDOG, PROGRAM_PAGES};
+        match self {
+            SimChip::Imxrt1060(_) => (&CODE, &[DISABLE_RTWDOG, PROGRAM_PAGES]),
+            _ => (&[], &[]),
         }
     }
 }
@@ -771,7 +816,7 @@ impl Rp2040Sim {
         true
     }
 
-    fn call(&mut self, pc: u32, args: [u32; 4], ram: &BTreeMap<u32, u32>) -> Option<u32> {
+    fn call(&mut self, pc: u32, args: [u32; 4], ram: &mut BTreeMap<u32, u32>) -> Option<u32> {
         let &(name, _) = Self::FUNCTIONS.iter().find(|&&(_, f)| f & !1 == pc & !1)?;
         self.rom_calls.push(name.to_owned());
         if matches!(name, "RE" | "RP") {
@@ -833,6 +878,293 @@ impl Rp2040Sim {
 }
 
 impl Default for Rp2040Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A simulated i.MX RT1062. See the [module docs](self).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Imxrt1060Sim {
+    /// The external serial NOR flash, at `0x6000_0000`.
+    pub flash: SimFlash,
+    /// Whether a flash chip answers on the FlexSPI boot pins.
+    pub flash_fitted: bool,
+    /// Bytes the flash chip programs at once.
+    pub page_size: u32,
+    /// `OCOTP_CFG3`. Bit 20 makes the chip an RT1064.
+    pub ocotp_cfg3: u32,
+    /// `GPR16` and `GPR17`, which set the split of FlexRAM.
+    pub gpr: [u32; 2],
+    /// `CCM_CCGR0` to `CCM_CCGR7`, the clock gates.
+    pub clock_gates: [u32; 8],
+    /// `CS` of the watchdog that runs out of reset (RTWDOG).
+    pub rtwdog_cs: u32,
+    /// Boot ROM functions called, by name.
+    pub rom_calls: Vec<&'static str>,
+    /// Calls the real boot ROM would not have carried out, or reads that would have hung
+    /// or returned garbage, described in words. A correct driver leaves this empty.
+    pub misuse: Vec<String>,
+    rtwdog_unlocked: bool,
+    /// The CCM and CCM_ANALOG registers written since the reset.
+    clocks: BTreeMap<u32, u32>,
+    /// The FlexSPI controller is set up, by the boot ROM's `init`.
+    flexspi_ready: bool,
+    /// The flash changed since the FlexSPI buffers were last cleared.
+    buffers_stale: bool,
+}
+
+impl Imxrt1060Sim {
+    const FLASH_BASE: u32 = 0x6000_0000;
+    const RTWDOG_CS: u32 = 0x400B_C000;
+    const RTWDOG_CNT: u32 = 0x400B_C004;
+    const RTWDOG_EN: u32 = 1 << 7;
+    /// `RTWDOG_CS` out of reset: enabled, with 32-bit keys.
+    const RTWDOG_CS_RESET: u32 = 0x2980;
+    const PLLS: [u32; 3] = [0x400D_8000, 0x400D_8010, 0x400D_8030];
+    const PLL_BYPASS: u32 = 1 << 16;
+    /// The simulated ROM's API table and its table of FlexSPI NOR functions.
+    const API: u32 = 0x0020_0400;
+    const NOR: u32 = 0x0020_0440;
+    /// The functions, in the order of their table, which starts with a version.
+    const FUNCTIONS: [&'static str; 9] = [
+        "init",
+        "program_page",
+        "erase_all",
+        "erase",
+        "read",
+        "clear_cache",
+        "xfer",
+        "update_lut",
+        "get_config",
+    ];
+    const FUNCTION_BASE: u32 = 0x0020_1000;
+    const CONFIG_TAG: u32 = 0x4246_4346;
+    const INVALID_SEQUENCE: u32 = 6001;
+    const NO_SFDP: u32 = 20007;
+
+    /// An RT1062 with a 16 MiB flash chip.
+    pub fn new() -> Self {
+        Self::with_flash(16 * 1024 * 1024)
+    }
+
+    /// An RT1062 with a flash chip of `size` bytes.
+    pub fn with_flash(size: u32) -> Self {
+        Self {
+            flash: SimFlash::new(Self::FLASH_BASE, size),
+            flash_fitted: true,
+            page_size: 256,
+            ocotp_cfg3: 0,
+            gpr: [0x0020_0003, 0],
+            clock_gates: [u32::MAX; 8],
+            rtwdog_cs: Self::RTWDOG_CS_RESET,
+            rom_calls: Vec::new(),
+            misuse: Vec::new(),
+            rtwdog_unlocked: false,
+            clocks: BTreeMap::new(),
+            flexspi_ready: false,
+            buffers_stale: false,
+        }
+    }
+
+    fn clock(&self, address: u32) -> u32 {
+        // The PLLs come out of reset bypassed and without power.
+        let reset = match address {
+            0x400D_8000 => 0x0001_3063,
+            0x400D_8010 => 0x0001_2000,
+            0x400D_8030 => 0x0001_3001,
+            _ => 0,
+        };
+        self.clocks.get(&address).copied().unwrap_or(reset)
+    }
+
+    fn rom(&self, address: u32) -> u32 {
+        match address {
+            0x0020_001C => Self::API,
+            a if a == Self::API + 0x10 => Self::NOR,
+            a if a > Self::NOR && a <= Self::NOR + 4 * Self::FUNCTIONS.len() as u32 => {
+                let index = (a - Self::NOR) / 4 - 1;
+                (Self::FUNCTION_BASE + 0x10 * index) | 1
+            }
+            _ => 0,
+        }
+    }
+
+    /// Nothing answers in the memory-mapped flash until the FlexSPI controller is set up,
+    /// or past the end of the flash chip.
+    fn faults(&self, address: u32) -> bool {
+        (0x6000_0000..0x7000_0000).contains(&address)
+            && !(self.flexspi_ready && self.flash.contains(address))
+    }
+
+    fn gated(&mut self, register: usize, gate: u32, what: &str) -> bool {
+        let off = self.clock_gates[register] >> (2 * gate) & 0b11 == 0;
+        if off {
+            self.misuse
+                .push(format!("{what} was read with its clock stopped"));
+        }
+        off
+    }
+
+    fn read(&mut self, address: u32) -> Option<u32> {
+        match address {
+            0x0020_0000..=0x0021_FFFF => Some(self.rom(address)),
+            0x400D_8260 => Some(0x006C_0000),
+            0x401F_4440 => {
+                let off = self.gated(2, 6, "OCOTP");
+                Some(if off { 0 } else { self.ocotp_cfg3 })
+            }
+            0x400A_C040 | 0x400A_C044 => {
+                let off = self.gated(4, 2, "IOMUXC_GPR");
+                Some(if off {
+                    0
+                } else {
+                    self.gpr[(address - 0x400A_C040) as usize / 4]
+                })
+            }
+            0x400F_C068..=0x400F_C084 => {
+                Some(self.clock_gates[(address - 0x400F_C068) as usize / 4])
+            }
+            Self::RTWDOG_CS => Some(self.rtwdog_cs),
+            a if Self::PLLS.contains(&a) => {
+                let value = self.clock(a);
+                // A PLL with power locks at once. Bit 12 takes power away, except on the
+                // USB1 PLL, where it gives it.
+                let powered = (value & (1 << 12) != 0) == (a == Self::PLLS[1]);
+                Some(value | if powered { 1 << 31 } else { 0 })
+            }
+            0x400F_C000..=0x400F_C0FF | 0x400D_8000..=0x400D_81FF => Some(self.clock(address)),
+            0x6000_0000..=0x6FFF_FFFF => {
+                if self.buffers_stale {
+                    self.misuse.push(format!(
+                        "flash was read at {address:#010x} with stale FlexSPI buffers"
+                    ));
+                }
+                Some(self.flash.word(address))
+            }
+            _ => None,
+        }
+    }
+
+    fn write(&mut self, address: u32, value: u32) -> bool {
+        match address {
+            0x400A_C040 | 0x400A_C044 => self.gpr[(address - 0x400A_C040) as usize / 4] = value,
+            0x400F_C068..=0x400F_C084 => {
+                self.clock_gates[(address - 0x400F_C068) as usize / 4] = value;
+            }
+            Self::RTWDOG_CNT => self.rtwdog_unlocked = value == 0xD928_C520,
+            Self::RTWDOG_CS => {
+                if std::mem::take(&mut self.rtwdog_unlocked) {
+                    self.rtwdog_cs = value;
+                } else {
+                    self.misuse
+                        .push("RTWDOG_CS was written while locked".into());
+                }
+            }
+            0x400F_C000..=0x400F_C0FF | 0x400D_8000..=0x400D_81FF => {
+                self.clocks.insert(address, value & !(1 << 31));
+            }
+            // The ROM and the memory-mapped flash ignore writes.
+            a => {
+                return (0x0020_0000..0x0022_0000).contains(&a)
+                    || (0x6000_0000..0x7000_0000).contains(&a);
+            }
+        }
+        true
+    }
+
+    fn call(&mut self, pc: u32, args: [u32; 4], ram: &mut BTreeMap<u32, u32>) -> Option<u32> {
+        let index = (pc & !1).checked_sub(Self::FUNCTION_BASE)? / 0x10;
+        let &name = Self::FUNCTIONS.get(index as usize)?;
+        self.rom_calls.push(name);
+        if self.rtwdog_cs & Self::RTWDOG_EN != 0 {
+            self.misuse.push(format!(
+                "{name} ran with the watchdog counting, which resets the chip after 32 ms"
+            ));
+        }
+        if Self::PLLS
+            .iter()
+            .any(|&pll| self.clock(pll) & Self::PLL_BYPASS != 0)
+        {
+            self.misuse.push(format!("{name} ran with a PLL bypassed"));
+        }
+        let [instance, config, a2, a3] = args;
+        if instance != 0 {
+            self.misuse
+                .push(format!("{name} was called for FlexSPI{}", instance + 1));
+        }
+        let word = |ram: &BTreeMap<u32, u32>, at: u32| ram.get(&at).copied().unwrap_or(0);
+        if matches!(name, "init" | "program_page" | "erase")
+            && word(ram, config) != Self::CONFIG_TAG
+        {
+            self.misuse
+                .push(format!("{name} was called without a configuration block"));
+            return Some(Self::INVALID_SEQUENCE);
+        }
+        if matches!(name, "program_page" | "erase") && !self.flexspi_ready {
+            self.misuse.push(format!("{name} was called before init"));
+            return Some(Self::INVALID_SEQUENCE);
+        }
+        match name {
+            "get_config" => {
+                if word(ram, a2) >> 28 != 0xC {
+                    self.misuse
+                        .push("get_config was given a wrong option word".into());
+                }
+                if !self.flash_fitted {
+                    return Some(Self::NO_SFDP);
+                }
+                for (offset, value) in [
+                    (0x000, Self::CONFIG_TAG),
+                    (0x050, self.flash.size),
+                    (0x1C0, self.page_size),
+                    (0x1C4, 4096),
+                ] {
+                    ram.insert(config + offset, value);
+                }
+            }
+            "init" => {
+                self.flexspi_ready = true;
+                self.buffers_stale = true;
+            }
+            "erase" => {
+                if a2 % 4096 != 0 || a3 % 4096 != 0 || a2 + a3 > self.flash.size {
+                    self.misuse
+                        .push(format!("erase({a2:#x}, {a3:#x}) is not whole sectors"));
+                    return Some(4);
+                }
+                self.flash.erase(Self::FLASH_BASE + a2, a3);
+                self.buffers_stale = true;
+            }
+            "program_page" => {
+                if a2 % self.page_size != 0 || a2 >= self.flash.size {
+                    self.misuse
+                        .push(format!("program_page({a2:#x}) is not a whole page"));
+                    return Some(4);
+                }
+                for i in (0..self.page_size).step_by(4) {
+                    self.flash
+                        .program(Self::FLASH_BASE + a2 + i, word(ram, a3 + i));
+                }
+                self.buffers_stale = true;
+            }
+            "clear_cache" => self.buffers_stale = false,
+            other => self.misuse.push(format!("{other} is not simulated")),
+        }
+        Some(0)
+    }
+
+    fn reset(&mut self) {
+        self.rtwdog_cs = Self::RTWDOG_CS_RESET;
+        self.rtwdog_unlocked = false;
+        self.clocks.clear();
+        self.clock_gates = [u32::MAX; 8];
+        self.flexspi_ready = false;
+        self.buffers_stale = false;
+    }
+}
+
+impl Default for Imxrt1060Sim {
     fn default() -> Self {
         Self::new()
     }
