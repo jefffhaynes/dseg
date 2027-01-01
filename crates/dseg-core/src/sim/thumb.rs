@@ -53,7 +53,8 @@ impl SimTarget {
     /// Runs instructions from PC until a breakpoint, a fault, or `budget` instructions.
     ///
     /// An FPB comparator matching PC stops execution before the instruction, except on
-    /// the first one, so that a core resumed on a breakpoint moves past it.
+    /// the first one, so that a core resumed on a breakpoint moves past it. A call into the
+    /// chip model's boot ROM counts as one instruction.
     pub(super) fn execute(&mut self, budget: u64) -> Stop {
         self.core.regs[SP] = self.core.regs[MSP];
         for n in 0..budget {
@@ -61,6 +62,12 @@ impl SimTarget {
             self.core.regs[PC] = pc;
             if n > 0 && self.fpb_enabled && self.fpb_matches(pc) {
                 return self.stopped(Stop::Breakpoint);
+            }
+            let args = [self.reg(0), self.reg(1), self.reg(2), self.reg(3)];
+            if let Some(r0) = self.chip.call(pc, args, &mut self.memory) {
+                self.set(0, r0);
+                self.set(PC, self.reg(LR) & !1);
+                continue;
             }
             match self.step_one(pc) {
                 Ok(None) => {}

@@ -205,6 +205,9 @@ fn job_summary(info: &JobInfo) -> String {
                 info.elapsed_ms as f64 / 1000.0
             ),
         },
+        JobState::Done if matches!(info.kind.as_str(), "flash" | "erase") => {
+            super::flash::outcome(info).1
+        }
         JobState::Done => format!(
             "{what} finished in {:.1} s.",
             info.elapsed_ms as f64 / 1000.0

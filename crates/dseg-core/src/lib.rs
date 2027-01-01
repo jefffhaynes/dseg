@@ -32,8 +32,8 @@
 //! - [`cortex_m`]: halt, resume, step, reset and core-register access for Cortex-M cores.
 //! - [`target`]: an attached target: [`Target::attach`](target::Target::attach) connects,
 //!   finds the cores and identifies the chip using [`chips`].
-//! - [`chips`]: chip families (STM32F4, nRF52, RP2040): identification, memory maps,
-//!   irreversible ranges and flash drivers.
+//! - [`chips`]: chip families (STM32F4, nRF52, RP2040, i.MX RT1060): identification, memory
+//!   maps, irreversible ranges and flash drivers.
 //! - [`flash`]: programs images into flash through a chip's driver, keeping the bytes of
 //!   touched sectors outside the image; also runs CMSIS-Pack style flash algorithms.
 //! - [`discovery`] (feature `usb`): finds debug probes and other USB devices.

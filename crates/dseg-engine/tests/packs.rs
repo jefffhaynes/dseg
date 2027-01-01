@@ -107,7 +107,8 @@ async fn a_chip_no_pack_describes_is_refused_with_advice() {
     };
     assert!(
         message.contains(
-            "not one of the built-in families (STM32F4, STM32N6, nRF52, RP2040, CH32V305)"
+            "not one of the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1060, \
+             MIMXRT1061, MIMXRT1062, CH32V305)"
         ),
         "{message}"
     );

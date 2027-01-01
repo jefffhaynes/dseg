@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use dseg_engine::sim::{Nrf52Sim, Rp2040Sim, SimChip, SimTarget, Stm32F4Sim};
+use dseg_engine::sim::{Imxrt1060Sim, Nrf52Sim, Rp2040Sim, SimChip, SimTarget, Stm32F4Sim};
 use dseg_engine::{
     CoreId, Engine, EngineConfig, Error, FlashImage, FlashOptions, FlashPhase, HaltReason,
     ResetKind, RunState, Session, SessionOptions, Simulator,
@@ -144,6 +144,41 @@ async fn flashing_without_reset_leaves_the_core_halted() {
     // The flash can be read through the session afterwards.
     let read = session.read_memory(0x1000_0000, 64).await.unwrap();
     assert_eq!(read, data[..64]);
+}
+
+/// The boot program and the signed firmware go to their own places in the external flash, one
+/// after the other, with the firmware running in between.
+#[tokio::test]
+async fn imxrt1062_flashes_a_boot_program_and_then_firmware() {
+    let engine = engine();
+    let sim = engine.add_simulator(SimTarget::with_chip(
+        SimChip::Imxrt1060(Imxrt1060Sim::new()),
+    ));
+    let options = SessionOptions {
+        chip: Some("MIMXRT1062CVL5B".into()),
+        ..SessionOptions::default()
+    };
+    let session = engine.open(&sim.id, options).await.unwrap();
+    assert_eq!(session.target().family.as_deref(), Some("mimxrt1060"));
+    let boot = pattern(45_000);
+    let firmware: Vec<u8> = pattern(150_000).into_iter().rev().collect();
+    for (base, data) in [(0x6000_0000, &boot), (0x6002_0000, &firmware)] {
+        let image = FlashImage::from_bin(base, data.clone());
+        let report = session
+            .flash(image, FlashOptions::default(), None)
+            .await
+            .unwrap();
+        assert!(report.verified);
+        assert_eq!(session.state().cores[0].run, RunState::Running);
+    }
+    match sim.sim.lock().chip() {
+        SimChip::Imxrt1060(chip) => {
+            assert!(chip.misuse.is_empty(), "{:?}", chip.misuse);
+            assert_eq!(chip.flash.bytes(0x6000_0000, boot.len()), boot);
+            assert_eq!(chip.flash.bytes(0x6002_0000, firmware.len()), firmware);
+        }
+        _ => unreachable!(),
+    }
 }
 
 /// A system reset of the RP2040 resets only its cores: DMA channels and the watchdog the

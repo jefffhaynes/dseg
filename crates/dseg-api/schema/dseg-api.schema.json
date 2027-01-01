@@ -613,7 +613,7 @@
     },
     "ChipSearch": {
       "additionalProperties": false,
-      "description": "Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack.",
+      "description": "Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1061, MIMXRT1062 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack.",
       "properties": {
         "limit": {
           "description": "The most chips to list. Defaults to 20.",
@@ -5293,7 +5293,7 @@
           ]
         },
         "chip": {
-          "description": "Chip name, such as \"STM32F407VG\" or \"nRF52840\". Left out, the chip is detected from its debug registers. Chips outside the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) are described by CMSIS-Packs: chip.search finds their names. \"CH32V305\" has to be given for that chip, and opens it over WCH's two-wire debug port, which takes a probe-hs. \"riscv\" opens a RISC-V chip over JTAG, with each hart of its Debug Module as a core.",
+          "description": "Chip name, such as \"STM32F407VG\" or \"nRF52840\". Left out, the chip is detected from its debug registers. Chips outside the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1061, MIMXRT1062 and CH32V305) are described by CMSIS-Packs: chip.search finds their names. \"CH32V305\" has to be given for that chip, and opens it over WCH's two-wire debug port, which takes a probe-hs. \"riscv\" opens a RISC-V chip over JTAG, with each hart of its Debug Module as a core.",
           "type": [
             "string",
             "null"
@@ -6946,7 +6946,7 @@
       "tier": "observe"
     },
     {
-      "description": "Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack.",
+      "description": "Find chips by name in the CMSIS-Packs on the server's machine, for session.open's chip. Chips of the built-in families (STM32F4, STM32N6, nRF52, RP2040, MIMXRT1061, MIMXRT1062 and CH32V305) need no pack; any other Cortex-M chip needs its vendor's device family pack, installed in the CMSIS pack root or given as pack.",
       "idempotent": true,
       "name": "chip.search",
       "params": {

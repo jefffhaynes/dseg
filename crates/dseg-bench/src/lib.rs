@@ -410,6 +410,7 @@ pub fn read_plan(target: &TargetInfo) -> Vec<(String, u64, usize)> {
         ],
         Some("nrf52") => &[("FICR", 0x1000_0000, 0x400)],
         Some("rp2040") => &[("CHIP_ID", 0x4000_0000, 4)],
+        Some("mimxrt1060") => &[("DIGPROG", 0x400D_8260, 4)],
         _ => &[],
     };
     plan.extend(family.iter().map(|&(n, a, l)| (n.to_owned(), a, l)));

@@ -47,6 +47,12 @@ pub trait FlashDriver: Send {
         0xFF
     }
 
+    /// The address where flash ends, for drivers that learn the size of the flash chip in
+    /// [`begin`](Self::begin): the memory map then only shows where a chip could reach.
+    fn end_of_flash(&self) -> Option<u32> {
+        None
+    }
+
     /// Halts the core, loads any code the driver needs and unlocks the controller.
     fn begin(&mut self, mem: &mut dyn MemoryAccess) -> Result<()>;
 
@@ -188,11 +194,27 @@ pub fn program(
 ) -> Result<Outcome> {
     let mut sectors = plan(memory, image, &|address| driver.erased_value(address))?;
     driver.begin(mem)?;
-    let result = run(mem, driver, &mut sectors, options, progress);
+    let result = check_end(driver, &sectors)
+        .and_then(|()| run(mem, driver, &mut sectors, options, progress));
     let ended = driver.end(mem);
     let outcome = result?;
     ended?;
     Ok(outcome)
+}
+
+/// Fails if the last of `sectors` is past the end of the flash chip.
+fn check_end(driver: &dyn FlashDriver, sectors: &BTreeMap<u32, Sector>) -> Result<()> {
+    let (Some(end), Some(last)) = (driver.end_of_flash(), sectors.values().next_back()) else {
+        return Ok(());
+    };
+    let last = last.start + (last.len() - 1);
+    if last < end {
+        return Ok(());
+    }
+    Err(Error::Flash(format!(
+        "the image reaches {last:#010x}, but the flash chip on this board ends at {:#010x}",
+        end - 1
+    )))
 }
 
 /// Finds the sectors `image` touches and fills in their desired contents; bytes the image

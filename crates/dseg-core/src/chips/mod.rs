@@ -9,6 +9,8 @@
 //! - [`rp2040`]: RP2040, from `CHIP_ID`, with both cores on the multi-drop bus.
 //! - [`stm32n6`]: STM32N6, from the debug port's `TARGETID`, with its core behind access
 //!   port 1; SRAM only, as its external flash needs a loader.
+//! - [`imxrt1060`]: i.MX RT1061 and RT1062, from `DIGPROG`, with the serial NOR flash they
+//!   boot from programmed through the boot ROM.
 //! - [`ch32v305`]: CH32V305, from the chip ID in its RISC-V debug module.
 //!
 //! Chips outside these families can be described from outside, typically from a
@@ -20,6 +22,7 @@
 //! memory map and no flash driver.
 
 pub mod ch32v305;
+pub mod imxrt1060;
 pub mod nrf52;
 pub mod rp2040;
 pub mod stm32f4;
@@ -35,8 +38,18 @@ use crate::target::{
 };
 use crate::{Error, Probe, Result};
 
-/// Families of Arm chips, by the key [`Identity::family`] uses.
-pub const FAMILIES: &[&str] = &["stm32f4", "nrf52", "rp2040", "stm32n6"];
+/// What the names of chips of the Arm families start with, in lower case. It is also the key
+/// that [`Identity::family`] uses, except that the i.MX RT1061 and RT1062 are both
+/// `mimxrt1060`.
+pub const FAMILIES: &[&str] = &[
+    "stm32f4",
+    "nrf52",
+    "rp2040",
+    "stm32n6",
+    "mimxrt1060",
+    "mimxrt1061",
+    "mimxrt1062",
+];
 
 /// What identification found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,8 +277,8 @@ fn ap_idr<P: Probe>(target: &mut Target<P>, apsel: u8) -> Result<Option<u32>> {
 /// Identifies the chip, or falls back to the generic Cortex-M description.
 ///
 /// `chip` names the chip to expect instead of searching every family: a name starting
-/// with a family key (`STM32F407`, `nRF52840`, `RP2040`, in any case), or `generic` for
-/// the generic description. The chip must still answer its family's identification.
+/// with one of [`FAMILIES`] (`STM32F407`, `nRF52840`, `RP2040`, in any case), or `generic`
+/// for the generic description. The chip must still answer its family's identification.
 pub fn identify<P: Probe>(target: &mut Target<P>, chip: Option<&str>) -> Result<Identity> {
     if let Some(name) = chip {
         let lower = name.to_ascii_lowercase();
@@ -278,7 +291,7 @@ pub fn identify<P: Probe>(target: &mut Target<P>, chip: Option<&str>) -> Result<
             .ok_or_else(|| {
                 Error::Target(format!(
                     "no support for chip {name}; known families: STM32F4, STM32N6, nRF52, \
-                     RP2040 (or \"generic\")"
+                     RP2040, MIMXRT1060, MIMXRT1061, MIMXRT1062 (or \"generic\")"
                 ))
             })?;
         return identify_family(target, family)?.ok_or_else(|| {
@@ -288,13 +301,14 @@ pub fn identify<P: Probe>(target: &mut Target<P>, chip: Option<&str>) -> Result<
         });
     }
     let multidrop = target.multidrop_target().is_some();
-    // The STM32N6 check reads only a debug-port register, so it comes first.
+    // The STM32N6 check reads only a debug-port register, so it comes first. The i.MX RT1060
+    // check reads the target only when its core is a Cortex-M7, which no other family has.
     let order: &[&str] = if multidrop || target.description().dpidr.0 == rp2040::DPIDR {
-        &["stm32n6", "rp2040", "stm32f4", "nrf52"]
+        &["stm32n6", "rp2040", "mimxrt1060", "stm32f4", "nrf52"]
     } else {
         // STM32F4 before nRF52: on other chips its ID register faults or reads as zero,
         // while the nRF52 FICR address is ordinary RAM on some STM32s.
-        &["stm32n6", "stm32f4", "nrf52", "rp2040"]
+        &["stm32n6", "mimxrt1060", "stm32f4", "nrf52", "rp2040"]
     };
     for family in order {
         if let Some(identity) = identify_family(target, family)? {
@@ -310,6 +324,7 @@ fn identify_family<P: Probe>(target: &mut Target<P>, family: &str) -> Result<Opt
         "nrf52" => nrf52::identify(target),
         "rp2040" => rp2040::identify(target),
         "stm32n6" => stm32n6::identify(target),
+        "mimxrt1060" | "mimxrt1061" | "mimxrt1062" => imxrt1060::identify(target),
         _ => Ok(None),
     }
 }
@@ -358,8 +373,8 @@ pub(crate) fn try_read<P: Probe>(target: &mut Target<P>, address: u32) -> Result
 
 /// A flash driver for the described chip, if its family has one or the description
 /// carries CMSIS flash algorithms. Family drivers use the first 8 KiB of RAM at
-/// `0x2000_0000` (see [`Workspace`]); CMSIS algorithms use the RAM their description
-/// gives them.
+/// `0x2000_0000` (see [`Workspace`]), or, on the i.MX RT1060, 40 KiB at `0x2020_8000`; CMSIS
+/// algorithms use the RAM their description gives them.
 pub fn flash_driver(description: &TargetDescription) -> Option<Box<dyn FlashDriver>> {
     if description.family.is_none() && !description.flash_algorithms.is_empty() {
         // An algorithm that does not fit its RAM is reported when flashing starts.
@@ -367,6 +382,9 @@ pub fn flash_driver(description: &TargetDescription) -> Option<Box<dyn FlashDriv
             Ok(driver) => Box::new(driver),
             Err(e) => Box::new(Unusable(e.to_string())),
         });
+    }
+    if description.family.as_deref() == Some("mimxrt1060") {
+        return Some(Box::new(imxrt1060::Imxrt1060Flash::default()));
     }
     let ram = description.memory.iter().find(|r| {
         r.kind == MemoryKind::Ram && r.start == 0x2000_0000 && r.size >= u64::from(Workspace::SIZE)

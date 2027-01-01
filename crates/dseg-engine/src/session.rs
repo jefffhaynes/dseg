@@ -364,13 +364,13 @@ impl Session {
     /// (the STM32N6) is halted instead, and is not reset afterwards either:
     /// [`FlashReport::reset_skipped`] says so. Only the sectors the image touches are
     /// erased (unless [`FlashOptions::erase_all`]), and bytes of those sectors outside the
-    /// image are kept. The chip's flash driver uses the first 8 KiB of RAM at `0x2000_0000`, so RAM
-    /// contents there are lost.
+    /// image are kept. The chip's flash driver uses the first 8 KiB of RAM at `0x2000_0000` (on
+    /// the i.MX RT1060, 40 KiB at `0x2020_8000`), so RAM contents there are lost.
     ///
     /// Fails with [`Error::Guarded`] if the image touches a guarded range not listed in
     /// [`FlashOptions::allow_guarded`], with [`Error::Unsupported`] for chips without a
-    /// flash driver (supported: STM32F4, nRF52, RP2040, CH32V305), and with [`Error::Flash`] when the
-    /// controller reports an error or the read-back differs.
+    /// flash driver (supported: STM32F4, nRF52, RP2040, i.MX RT1060, CH32V305), and with
+    /// [`Error::Flash`] when the controller reports an error or the read-back differs.
     pub async fn flash(
         &self,
         image: FlashImage,

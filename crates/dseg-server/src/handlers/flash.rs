@@ -262,7 +262,7 @@ fn file_name(f: &Flashed) -> String {
         .map_or(path.clone(), |n| n.to_string_lossy().into_owned())
 }
 
-fn outcome(info: &JobInfo) -> (FlashOutcome, String) {
+pub(crate) fn outcome(info: &JobInfo) -> (FlashOutcome, String) {
     let flashed: Option<Flashed> = info
         .result
         .as_ref()
