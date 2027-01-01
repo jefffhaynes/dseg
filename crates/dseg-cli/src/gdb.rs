@@ -6,22 +6,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Args, ValueEnum};
-use dseg_api::methods::session::{ConnectMode, SessionLoadImage, SessionOpen, SessionStatus};
-use dseg_api::{Api, ApiExt, ClientInfo, ClientKind, ProbeHandle, SessionHandle};
+use clap::Args;
+use dseg_api::methods::session::{SessionLoadImage, SessionStatus};
+use dseg_api::{Api, ApiExt, ClientInfo, ClientKind, SessionHandle};
 
 use crate::server::{Connect, Kind, connect, identify, interactive, runtime, stop_signal};
-
-/// How `dseg gdb` connects when it opens the session.
-#[derive(Clone, Copy, Debug, ValueEnum)]
-pub enum ConnectArg {
-    /// Leave the core running; GDB halts it when it connects.
-    Attach,
-    /// Halt the core where it is.
-    Halt,
-    /// Reset the target and halt at the reset vector.
-    ResetHalt,
-}
+use crate::session::{SessionArgs, absolute, explain};
 
 #[derive(Debug, Args)]
 pub struct GdbArgs {
@@ -35,30 +25,12 @@ pub struct GdbArgs {
     /// Serve this open session, such as "ses:1", instead of opening one.
     #[arg(long, conflicts_with_all = ["probe", "chip", "pack", "connect"])]
     session: Option<String>,
-    /// The probe to open a session on, such as "probe:stlink-004A00213433", from
-    /// `dseg call probe.list`. May be left out with one probe plugged in.
-    #[arg(long)]
-    probe: Option<String>,
-    /// Chip name, instead of detecting it. Chips outside the built-in families are
-    /// looked up in CMSIS-Packs: the one given with --pack, then those installed in the
-    /// CMSIS pack root. `dseg call chip.search '{"query": "STM32L476"}'` finds names.
-    #[arg(long)]
-    chip: Option<String>,
-    /// A CMSIS-Pack describing the chip: a .pack file, an unpacked pack, a .pdsc file, or
-    /// a directory of packs.
-    #[arg(long)]
-    pack: Option<PathBuf>,
     /// The firmware's ELF file. GDB reads its own copy; this one gives the debug server
     /// the symbols it uses to explain faults and name functions to other clients.
     #[arg(long)]
     image: Option<PathBuf>,
-    /// How to connect when opening the session. A session that is already open is used
-    /// as it is.
-    #[arg(long, value_enum, default_value = "attach")]
-    connect: ConnectArg,
-    /// SWD clock in kHz when opening the session.
-    #[arg(long)]
-    speed_khz: Option<u32>,
+    #[command(flatten)]
+    target: SessionArgs,
     /// Who GDB's calls are attributed to. Defaults to "person" at an interactive
     /// terminal, which can take control from an agent, and "app" otherwise; "person" is
     /// only accepted at an interactive terminal.
@@ -91,15 +63,7 @@ pub fn run(args: GdbArgs) -> Result<ExitCode, String> {
             args.name.clone(),
             kind,
         ));
-        // The debug server opens these files, maybe from another working directory.
-        let absolute = |p: &PathBuf| {
-            std::path::absolute(p)
-                .unwrap_or_else(|_| p.clone())
-                .to_string_lossy()
-                .into_owned()
-        };
-        let image = args.image.as_ref().map(absolute);
-        let pack = args.pack.as_ref().map(absolute);
+        let image = args.image.as_deref().map(absolute);
         let session = match &args.session {
             Some(text) => {
                 let handle: SessionHandle = text
@@ -131,38 +95,10 @@ pub fn run(args: GdbArgs) -> Result<ExitCode, String> {
                 handle
             }
             None => {
-                let probe = match &args.probe {
-                    Some(text) => Some(
-                        text.parse::<ProbeHandle>()
-                            .map_err(|e| format!("--probe {text}: {e}"))?,
-                    ),
-                    None => None,
-                };
                 let opened = api
-                    .invoke(
-                        me.clone(),
-                        SessionOpen {
-                            probe,
-                            chip: args.chip.clone(),
-                            pack,
-                            image,
-                            connect: match args.connect {
-                                ConnectArg::Attach => ConnectMode::Attach,
-                                ConnectArg::Halt => ConnectMode::Halt,
-                                ConnectArg::ResetHalt => ConnectMode::ResetHalt,
-                            },
-                            speed_khz: args.speed_khz,
-                            catch_faults: None,
-                        },
-                    )
+                    .invoke(me.clone(), args.target.open(image)?)
                     .await
-                    .map_err(|e| {
-                        let mut text = e.message;
-                        if let Some(hint) = e.hint {
-                            text.push_str(&format!("\nhint: {hint}"));
-                        }
-                        text
-                    })?;
+                    .map_err(explain)?;
                 eprintln!("dseg gdb: {}", opened.summary);
                 opened.data.session
             }

@@ -3,9 +3,11 @@
 use std::process::ExitCode;
 
 mod app;
+mod flash;
 mod gdb;
 mod rtt;
 mod server;
+mod session;
 
 use clap::{Parser, Subcommand};
 use dseg_core::discovery::{self, UsbDevice};
@@ -45,6 +47,8 @@ enum Command {
     Schema(server::SchemaArgs),
     /// Serve MCP on stdin and stdout for an AI agent, through the debug server.
     Mcp(server::McpArgs),
+    /// Program firmware into flash, verify it and start it, through the debug server.
+    Flash(Box<flash::FlashArgs>),
     /// Serve GDB and IDEs on a TCP port, through the debug server.
     Gdb(Box<gdb::GdbArgs>),
     /// Open the debugger's app: console, debug views and probes in a window.
@@ -65,6 +69,7 @@ fn main() -> ExitCode {
         Command::Confirm(args) => server::confirm(args),
         Command::Schema(args) => server::schema(args),
         Command::Mcp(args) => server::mcp(args),
+        Command::Flash(args) => flash::run(*args),
         Command::Gdb(args) => gdb::run(*args),
         Command::App(args) => app::run(*args),
     };

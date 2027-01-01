@@ -48,6 +48,9 @@ pub enum SimScenario {
     /// sits behind access port 1 and it has SRAM only, so images load into RAM. For trying
     /// the STM32N6 bench script without a board.
     Stm32n6,
+    /// A simulated MIMXRT1062 with 16 MB of external flash and no firmware running, for
+    /// trying the flash driver and the Zephyr west runner without a board.
+    Imxrt1060,
 }
 
 #[derive(Debug, Args)]
@@ -100,6 +103,40 @@ pub enum Kind {
     App,
 }
 
+/// Who a command's calls are attributed to.
+#[derive(Debug, Args)]
+pub struct Caller {
+    /// Who is calling. Defaults to "person" at an interactive terminal and "agent"
+    /// otherwise; "person" is only accepted at an interactive terminal.
+    #[arg(long = "as")]
+    kind: Option<Kind>,
+    /// The name the journal attributes the call to.
+    #[arg(long)]
+    name: Option<String>,
+}
+
+impl Caller {
+    pub(crate) fn identity(&self) -> Result<(ClientKind, String), String> {
+        let kind = match self.kind {
+            Some(Kind::Person) if !interactive() => {
+                return Err("`--as person` needs an interactive terminal".into());
+            }
+            Some(Kind::Person) => ClientKind::Person,
+            Some(Kind::Agent) => ClientKind::Agent,
+            Some(Kind::App) => ClientKind::App,
+            None if interactive() => ClientKind::Person,
+            None => ClientKind::Agent,
+        };
+        let name = self.name.clone().unwrap_or_else(|| match kind {
+            ClientKind::Person => std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "person".into()),
+            _ => "dseg-cli".into(),
+        });
+        Ok((kind, name))
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct CallArgs {
     /// The method, such as "session.open" or "core.run_until"; `dseg schema --list` lists them.
@@ -109,13 +146,8 @@ pub struct CallArgs {
     /// Print the whole answer, state block included, as one JSON object.
     #[arg(long)]
     json: bool,
-    /// Who is calling. Defaults to "person" at an interactive terminal and "agent"
-    /// otherwise; "person" is only accepted at an interactive terminal.
-    #[arg(long = "as")]
-    kind: Option<Kind>,
-    /// The name the journal attributes the call to.
-    #[arg(long)]
-    name: Option<String>,
+    #[command(flatten)]
+    caller: Caller,
     #[command(flatten)]
     connect: Connect,
 }
@@ -176,6 +208,13 @@ pub fn daemon(args: DaemonArgs) -> Result<ExitCode, String> {
             None => None,
             Some(SimScenario::Steady) => Some(Demo::with_engine(engine.clone(), Scenario::Steady)),
             Some(SimScenario::Demo) => Some(Demo::with_engine(engine.clone(), Scenario::Demo)),
+            Some(SimScenario::Imxrt1060) => {
+                use dseg_engine::sim::{Imxrt1060Sim, SimChip, SimTarget};
+                engine.add_simulator(SimTarget::with_chip(
+                    SimChip::Imxrt1060(Imxrt1060Sim::new()),
+                ));
+                None
+            }
             Some(SimScenario::Stm32n6) => {
                 use dseg_engine::sim::{SimChip, SimTarget};
                 engine.add_simulator(SimTarget::with_chip(SimChip::Stm32N6));
@@ -563,22 +602,7 @@ pub fn call(args: CallArgs) -> Result<ExitCode, String> {
             format!("the parameters are not JSON: {e}; write them as an object, such as '{{\"core\": 0}}'")
         })?,
     };
-    let kind = match args.kind {
-        Some(Kind::Person) if !interactive() => {
-            return Err("`--as person` needs an interactive terminal".into());
-        }
-        Some(Kind::Person) => ClientKind::Person,
-        Some(Kind::Agent) => ClientKind::Agent,
-        Some(Kind::App) => ClientKind::App,
-        None if interactive() => ClientKind::Person,
-        None => ClientKind::Agent,
-    };
-    let name = args.name.clone().unwrap_or_else(|| match kind {
-        ClientKind::Person => std::env::var("USER")
-            .or_else(|_| std::env::var("USERNAME"))
-            .unwrap_or_else(|_| "person".into()),
-        _ => "dseg-cli".into(),
-    });
+    let (kind, name) = args.caller.identity()?;
     runtime()?.block_on(async move {
         let client = connect(&args.connect).await?;
         identify(&client, kind, &name).await?;

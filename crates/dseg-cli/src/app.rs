@@ -170,10 +170,10 @@ async fn serve(args: AppArgs) -> Result<ExitCode, String> {
             }
             SimScenario::Demo => Demo::start(Scenario::Demo),
             SimScenario::Steady => Demo::start(Scenario::Steady),
-            SimScenario::Stm32n6 => {
+            SimScenario::Stm32n6 | SimScenario::Imxrt1060 => {
                 return Err(
-                    "the simulated STM32N6 runs no firmware, so the app has nothing to show; \
-                     use it with `dseg daemon --sim stm32n6`"
+                    "this simulated board runs no firmware, so the app has nothing to show; \
+                     use it with `dseg daemon --sim`"
                         .into(),
                 );
             }

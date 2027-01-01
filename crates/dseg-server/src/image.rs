@@ -15,6 +15,10 @@ use crate::convert::sym_error;
 /// Most bytes compared with the target when checking whether it runs the image.
 const COMPARE_LIMIT: u64 = 256 * 1024;
 
+/// What an MCUboot image starts with, and the length of the header it is part of.
+const MCUBOOT_MAGIC: [u8; 4] = 0x96F3_B83D_u32.to_le_bytes();
+const MCUBOOT_HEADER: usize = 32;
+
 pub(crate) struct Image {
     pub path: PathBuf,
     pub symbols: Arc<Symbols>,
@@ -163,7 +167,8 @@ impl Image {
 
     /// Compares the image's loadable segments with target memory, up to a limit. An
     /// image that lies entirely in RAM (a program that runs from RAM, as on an STM32N6) is
-    /// compared by its functions' code alone: its variables change as it runs.
+    /// compared by its functions' code alone: its variables change as it runs. An image
+    /// signed for MCUboot after it was linked matches the ELF it was made from.
     pub async fn compare(&self, session: &dseg_engine::Session) -> ImageStatus {
         let segments = self.symbols.summary().segments;
         let memory = &session.target().memory;
@@ -207,7 +212,7 @@ impl Image {
                 }
                 let address = start + (i * 4096) as u64;
                 match session.read_memory(address, chunk.len()).await {
-                    Ok(bytes) if bytes == chunk => {}
+                    Ok(bytes) if bytes == chunk || (i == 0 && signed_from(&bytes, chunk)) => {}
                     Ok(_) => return ImageStatus::Differs,
                     Err(_) => return ImageStatus::Unchecked,
                 }
@@ -216,6 +221,16 @@ impl Image {
         }
         ImageStatus::Matches
     }
+}
+
+/// Whether `target` is what signing for MCUboot makes of `linked`, the first bytes of an
+/// image: the same, but for a header in the space the linker left empty for it.
+fn signed_from(target: &[u8], linked: &[u8]) -> bool {
+    target.len() == linked.len()
+        && target.len() >= MCUBOOT_HEADER
+        && target.starts_with(&MCUBOOT_MAGIC)
+        && linked[..MCUBOOT_HEADER].iter().all(|b| *b == 0)
+        && target[MCUBOOT_HEADER..] == linked[MCUBOOT_HEADER..]
 }
 
 /// For each path, the shortest run of its last components that no other path ends with.
@@ -255,6 +270,26 @@ mod tests {
         assert_eq!(names["/fw/src/main.c"], "main.c");
         assert_eq!(names["/fw/src/motor/pid.c"], "motor/pid.c");
         assert_eq!(names["/fw/lib/pid.c"], "lib/pid.c");
+    }
+
+    #[test]
+    fn a_signed_image_matches_the_elf_it_was_made_from() {
+        let mut linked = vec![0; 32];
+        linked.extend_from_slice(b"vectors and code");
+        let mut signed = linked.clone();
+        signed[..4].copy_from_slice(&[0x3D, 0xB8, 0xF3, 0x96]);
+        signed[12] = 0x10;
+        assert!(super::signed_from(&signed, &linked));
+
+        let mut other = signed.clone();
+        other[40] ^= 1;
+        assert!(!super::signed_from(&other, &linked), "other code");
+        let mut no_space = linked.clone();
+        no_space[0] = 0x20;
+        assert!(!super::signed_from(&signed, &no_space));
+        let mut no_header = linked.clone();
+        no_header[12] = 0x10;
+        assert!(!super::signed_from(&no_header, &linked));
     }
 
     #[test]
