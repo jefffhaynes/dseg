@@ -27,7 +27,7 @@ schematic and PCB editor.
 - **probe-hs**, our own high-speed debug probe: a 64 × 38 mm board with 480 Mbit/s USB-C,
   SWD and JTAG, SWO, a virtual COM port and target I/O from 1.2 to 5.5 V, aimed at what
   established commercial probes do. The first Rev A board works, and it has a 3D-printed case.
-  Rev B, designed, fixes Rev A's target-power protection.
+  [Rev B](#rev-b), planned next, shrinks it to 38 × 20 mm and fixes Rev A's target power.
   See [probe-hs](#probe-hs).
 - **Probe firmware** for it, in [`firmware/`](firmware/): CMSIS-DAP v2 and our native wire
   protocol over high-speed USB, SWO, the virtual COM port and target power, with a USB DFU
@@ -59,7 +59,7 @@ simulated board, with no hardware.
 | ![probe-hs Rev A, rendered from its board file with the project's own 3D models](docs/images/probe-hs-3d.png) | ![probe-hs Rev A from above, rendered from its board file](docs/images/probe-hs-top.png) |
 
 probe-hs is the project's own probe. [hardware/probe-hs](hardware/probe-hs/) has the
-design in full; in short:
+design in full; Rev A, the board that exists, in short:
 
 | | |
 |---|---|
@@ -67,10 +67,10 @@ design in full; in short:
 | MCU | WCH CH32V305GBU6: 144 MHz RISC-V with a high-speed USB controller and PHY |
 | Target interface | SWD and JTAG clocked from SPI at up to 18 MHz (36 MHz worth trying for SWD), SWO, a virtual COM port, nTRST and reset |
 | Target voltage | 1.2 to 5.5 V, with a 74LVC1T45 translator on every line |
-| Target power | 3.3 V on VTREF, switched, about 300 mA. Rev B feeds it from a regulator of its own, so a target with a higher supply can't reach the probe's 3.3 V rail; on Rev A, as ordered, the interlock meant to stop that doesn't work (see [Target power](hardware/probe-hs/README.md#target-power)) |
+| Target power | 3.3 V on VTREF, switched, about 300 mA, and only for a target with no supply of its own: the interlock meant to keep a higher target supply off the probe's 3.3 V rail doesn't work (see [Target power](hardware/probe-hs/README.md#target-power)). [Rev B](#rev-b) fixes this |
 | Connectors | The common 20-pin 2.54 mm JTAG and SWD header and Arm's 10-pin 1.27 mm Cortex Debug, both keyed box headers. The [target adapter](hardware/target-adapter/) adds STM32's STDC14, TI's 14-pin JTAG, Arm's 20-pin Cortex Debug+ETM and Raspberry Pi's 3-pin debug connector |
 | Board | 64 × 38 mm, two layers, every fitted part on the top side so JLCPCB assembles it in one pass |
-| Parts | about $4.51 for one board and $2.51 each at 1,000 (Rev B), at JLCPCB's prices in December 2026 |
+| Parts | about $4.05 for one board and $2.28 each at 1,000, at JLCPCB's prices in December 2026 |
 
 The board is a [Waffle EDA](https://github.com/YutingXu/waffle-eda) project. The renders on this page come from its board file and
 from 3D models we draw ourselves ([`tools/models3d`](hardware/probe-hs/tools/models3d/)),
@@ -92,6 +92,46 @@ from below hold the base, the board and the lid together, in heat-set inserts in
 The lid has openings for the USB-C and both headers, a tube over each LED for a 3 mm light
 pipe, and a flex tab that presses the BOOT button. The closed render predates the inserts.
 The case is designed in SolidCraft, and its files aren't in the repository yet.
+
+### Rev B
+
+![probe-hs Rev B, a small green board with USB-C at one end and the 10-pin header at the other, rendered from its board file](docs/images/probe-hs-rev-b-3d.jpg)
+
+*Rev B as designed, rendered from its board file. None have been built yet.*
+
+Rev B is the plan for the next board: the same probe made as small as we can, at less than a
+third of Rev A's area, with Rev A's target-power fault fixed. The MCU, USB, target voltages
+and SWD and JTAG circuits stay the same. The board is routed and passes Waffle's check with
+no errors, but it hasn't been ordered.
+
+| | Rev A | Rev B |
+|---|---|---|
+| Board | 64 × 38 mm, two layers | 38 × 20 mm, four layers |
+| Target power | From the MCU's own 3.3 V rail, so only for a target with no supply of its own | From a separate regulator through a load switch, so a target's own supply can't reach the MCU's rail |
+| Target connectors | 10-pin and 20-pin headers | The 10-pin header, centred opposite the USB-C; 20-pin cables go through an adapter |
+| Serial port receive | Its own line, on the 20-pin header | Shares the SWO line, so one or the other at a time |
+| nTRST | Driven by the probe | Not driven; the adapter will hold it high |
+| First firmware | Five test pads | Bare pads for a Tag-Connect TC2030-CTX-NL cable, which plugs into another probe's 10-pin header |
+| BOOT, for recovery | A button | Two bare pads to short while plugging in |
+| Mounting | Four M2 holes | Two M2 holes |
+
+Still to do:
+
+- **Order the first boards and bring them up**, including a check of how warm the smaller
+  target-power regulator gets at 300 mA.
+- **Firmware:** receive the serial port on the SWO line. Today's firmware listens on a pin
+  that Rev B leaves unconnected.
+- **A new [target adapter](hardware/target-adapter/).** Today's plugs into the 20-pin header
+  that Rev B drops. The next one takes a ribbon from the 10-pin header, and adds a 20-pin
+  header and a 6-pin one for Tag-Connect's TC2030-IDC cable to the connectors it has now.
+- **Print the case.** A two-part case for the small board is designed but not printed.
+
+Measuring a target's current is not part of Rev B; that is left for a later board.
+
+Rev B's [design files](https://github.com/jefffhaynes/dseg/tree/a020625dc07a966d8738cf5e0f6ab1b11357c284/hardware/probe-hs-mini)
+are on a branch, under the working name probe-hs-mini, and not on `main` yet. The power fix was
+first drawn on a board of Rev A's size. That earlier design is the one
+[hardware/probe-hs](hardware/probe-hs/) holds now and calls Rev B; the small board takes its place.
 
 ## Architecture
 
@@ -459,9 +499,8 @@ Early, and mostly tested against the simulator.
   the debug server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
   backtraces and variables on a simulated STM32F4 running real firmware.
 - **probe-hs:** the first Rev A board runs its firmware and bootloader and works as a probe;
-  Rev B, which fixes its target-power interlock, is designed. `cargo run -p dseg-core
-  --example probe-hs-check` is the first check for a new board (see
-  [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md)).
+  [Rev B](#rev-b) is routed but not ordered. `cargo run -p dseg-core --example probe-hs-check`
+  is the first check for a new board (see [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md)).
 
 ## Support matrix
 
