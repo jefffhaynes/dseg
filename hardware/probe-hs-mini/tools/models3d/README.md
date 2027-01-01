@@ -2,8 +2,8 @@
 
 The same model script as [probe-hs](../../../probe-hs/tools/models3d/), with two more builders: `SOT-23-5`
 (ME6211C33M5G-N, U1) and `DFN-6_2x2mm_P0.65mm_EP0.9x1.6mm` (TLV75733PDRV, U10, after TI's DRV0006A outline).
-`footprints.json` lists only the three parts that had no model when this board was copied from Rev B: U1, U10 and
-U11 (TPS22917DBVR, on the SOT-23-6 builder). Every other part kept the model it had in Rev B.
+`footprints.json` lists only the three parts that had no model when this board was copied from probe-hs: U1, U10 and
+U11 (TPS22917DBVR, on the SOT-23-6 builder). Every other part kept the model it had there.
 
 1. Run `python models.py ../../probe-hs-mini-outputs/models3d/own` from this folder. It checks every model on the
    footprint's pads before it writes it.

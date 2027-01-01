@@ -128,10 +128,9 @@ Still to do:
 
 Measuring a target's current is not part of Rev B; that is left for a later board.
 
-Rev B's [design files](https://github.com/jefffhaynes/dseg/tree/a020625dc07a966d8738cf5e0f6ab1b11357c284/hardware/probe-hs-mini)
-are on a branch, under the working name probe-hs-mini, and not on `main` yet. The power fix was
-first drawn on a board of Rev A's size. That earlier design is the one
-[hardware/probe-hs](hardware/probe-hs/) holds now and calls Rev B; the small board takes its place.
+[hardware/probe-hs-mini](hardware/probe-hs-mini/) has the design in full; probe-hs-mini was the
+board's working name. The power fix was first drawn on a board of Rev A's size, which is what
+[hardware/probe-hs](hardware/probe-hs/) holds now. The small board takes its place.
 
 ## Architecture
 
@@ -202,7 +201,7 @@ firmware/
   pi-funprog/    programs a new board's first firmware from a Raspberry Pi's GPIO pins
 docs/          getting started, the support matrix in full, probe-hs bring-up, and the images
                in this README
-hardware/      Waffle EDA projects: probe boards (probe-hs, probe-lite), target-adapter
+hardware/      Waffle EDA projects: probe boards (probe-hs, probe-hs-mini, probe-lite), target-adapter
 packaging/     installers and release archives for Windows, macOS and Linux, udev rules, icons
 ```
 

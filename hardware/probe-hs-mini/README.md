@@ -1,9 +1,14 @@
-# probe-hs-mini: probe-hs Rev B on a 38 × 20 mm board
+# probe-hs Rev B: the probe on a 38 × 20 mm board
 
-The same probe as [probe-hs](../probe-hs/) Rev B (480 Mbit/s USB, SWD and JTAG from SPI, SWO, a virtual COM
+The same probe as the full-size [probe-hs](../probe-hs/) (480 Mbit/s USB, SWD and JTAG from SPI, SWO, a virtual COM
 port, target I/O from 1.2 to 5.5 V and switched 3.3 V target power), squeezed onto a four-layer board about a
-third of Rev B's area: 38 × 20 mm against 64 × 38 mm. The 10-pin Cortex Debug header is centred on the right
-edge, the USB-C is flush with the left edge, and two M2 holes hold it in a case. "mini" is a working name.
+third of the full-size board's area: 38 × 20 mm against 64 × 38 mm. The 10-pin Cortex Debug header is centred on
+the right edge, the USB-C is flush with the left edge, and two M2 holes hold it in a case. The folder and the Waffle
+project keep the board's working name, probe-hs-mini.
+
+It follows Rev A, the full-size board that was built. The [probe-hs](../probe-hs/) folder now holds Rev A with its
+target power redone, and this board started as a copy of that design, so "the full-size design" below means that
+one. Its target-power fix is here too.
 
 The design is a native Waffle EDA project: open `probe-hs-mini.waffle` in Waffle 0.8.8 or later.
 
@@ -16,12 +21,12 @@ The design is a native Waffle EDA project: open `probe-hs-mini.waffle` in Waffle
 **Status: designed and routed, not ordered.** Nothing here has been built. See [Before ordering](#before-ordering)
 for what still needs a look.
 
-## What changed from Rev B
+## What changed from the full-size design
 
-| | Rev B | mini |
+| | Full size | Rev B |
 |---|---|---|
 | Board | 64 × 38 mm, 2 layers | 38 × 20 mm, 4 layers: signals, GND plane, 3.3 V plane, signals (1.6 mm) |
-| Target connectors | 10-pin 1.27 mm Cortex Debug and 20-pin 2.54 mm J-Link | 10-pin only, centred on the right edge; 20-pin cables through the [target adapter](../target-adapter/) |
+| Target connectors | 10-pin 1.27 mm Cortex Debug and 20-pin 2.54 mm J-Link | 10-pin only, centred on the right edge; 20-pin cables through a new [target adapter](../target-adapter/), not designed yet: today's plugs into the 20-pin header |
 | Translators | six 74LVC1T45GW | four: SWCLK/TCK, SWDIO/TMS, TDI (and VCOM TX), TDO/SWO. nTRST and VCOM RX went with the 20-pin header |
 | Probe supply | AMS1117-3.3, SOT-223 | Microne ME6211C33M5G-N, SOT-23-5, 500 mA (LCSC C82942) |
 | Target-power supply | AMS1117-3.3, SOT-223 | TLV75733P, 1 A, DFN-6 2 × 2 mm (U10, LCSC C55114419) |
@@ -31,7 +36,7 @@ for what still needs a look.
 | Vias | 0.6 mm, 0.3 mm drill | 0.45 mm, 0.3 mm drill |
 | Parts | 72 fitted | 60 fitted (TC1 and JP1 are copper only) |
 
-Everything else is Rev B's circuit: the CH32V305GBU6, its 12 MHz crystal, the USBLC6-2SC6, the TPS22917 load
+Everything else is the full-size circuit: the CH32V305GBU6, its 12 MHz crystal, the USBLC6-2SC6, the TPS22917 load
 switch and the green LED for target power, the reset FET, the sense dividers and the blue status LED.
 
 **Tag-Connect pads (TC1)** follow Tag-Connect's TC2030 Cortex pinout, so a TC2030-CTX-NL cable on a 10-pin
@@ -39,14 +44,14 @@ programmer (a WCH-LinkE with a 10-pin adapter, or this probe) reaches the MCU's 
 (PA13), 3 NRST, 4 SWCLK (PA14), 5 GND, 6 not connected. The three holes are the cable's alignment pins (no
 plating, no copper).
 
-## Firmware changes from Rev B
+## Firmware changes from the full-size design
 
 - **VCOM RX** has no line of its own: receive on the SWO/TDO line (J2 pin 6) with USART1 RX on PA8 when SWO
-  isn't in use, as Rev B already does on its 10-pin header.
-- **PC11 and PD2** (Rev B's VCOM RX and nTRST) are not connected. Leave them as inputs with pull-downs, or
+  isn't in use. The firmware doesn't do this yet; it listens on PC11.
+- **PC11 and PD2** (VCOM RX and nTRST on the full-size design) are not connected. Leave them as inputs with pull-downs, or
   analog.
 - **BOOT** is still PC3 with its internal pull-up; only the switch became two pads.
-- Every other pin is as in Rev B's [pin table](../probe-hs/README.md#firmware-notes).
+- Every other pin is as in the full-size design's [pin table](../probe-hs/README.md#firmware-notes).
 
 ## Before ordering
 
@@ -66,8 +71,8 @@ plating, no copper).
   bottom left), where Waffle's has them down the sides, so its placement needs 270° more than Waffle's: 90° on
   this board. `tools/jlc_upload.py` adds it; check that JLCPCB's placement preview shows its pin-1 dot at the
   bottom right of U10, beside the silk dot.
-- **The project id** in `probe-hs-mini.waffle` is the same as Rev B's, because this project started as a copy of
-  Rev B's files (renamed in Waffle). Waffle is happy with it; give it a new id if both are ever opened in one
+- **The project id** in `probe-hs-mini.waffle` is the same as `probe-hs.waffle`'s, because this project started as
+  a copy of its files (renamed in Waffle). Waffle is happy with it; give it a new id if both are ever opened in one
   workspace.
 
 ## Ordering at JLCPCB
@@ -77,7 +82,7 @@ Run Waffle's **JLCPCB order** output job (revision A, into `jobs`), then
     python tools/jlc_upload.py probe-hs-mini-outputs/jobs/probe-hs-mini-A-JLCPCB-<date>
 
 and upload `probe-hs-mini-Gerber.zip`, `BOM-probe-hs-mini-JLC-upload.csv` and `CPL-probe-hs-mini-JLC-upload.csv`.
-The script is Rev B's with this board's names: it leaves out TC1 and JP1, writes plain-ASCII values, adds JLCPCB's
+The script is the full-size design's with this board's names: it leaves out TC1 and JP1, writes plain-ASCII values, adds JLCPCB's
 rotation offsets by LCSC part (U10's included) and moves J1 to the centre of its pins. Order settings: 4 layers,
 1.6 mm, lead-free HASL, 0.3 mm vias, Economic assembly on the top side, and Confirm Parts Placement, since JLCPCB
 has no 3D model for J2.
@@ -105,7 +110,7 @@ moulding about 1.8 mm out from the board edge when it is fully home. So:
   12.35 × 6.5 mm; many cables are bigger, so 13.5 × 7.5 mm is safer) deep enough that its floor is no more than
   about 1.3 mm from the receptacle.
 
-On a Rev B board (same receptacle, also flush) the gap between the receptacle face and a plugged-in cable's
+On a Rev A board (same receptacle, also flush) the gap between the receptacle face and a plugged-in cable's
 moulding gives the real figure for this part.
 
 ## The Waffle project
@@ -113,14 +118,14 @@ moulding gives the real figure for this part.
 | File | What it holds |
 |---|---|
 | `probe-hs-mini.waffle` | the project manifest: open this in Waffle |
-| `Schematic.wsch` | Rev B's sheet, without the parts listed above, with the new regulators, TC1 and JP1 |
+| `Schematic.wsch` | the full-size design's sheet, without the parts listed above, with the new regulators, TC1 and JP1 |
 | `Board layout.wpcb` | the board: outline, 4-layer stack-up, rules, every part placed and routed, the GND and 3.3 V planes |
-| `libraries/` | Rev B's library and the four new parts (ME6211C33M5G-N, TLV75733PDRVR, TC2030-NL, BOOT pads) |
+| `libraries/` | the full-size design's library and the four new parts (ME6211C33M5G-N, TLV75733PDRVR, TC2030-NL, BOOT pads) |
 | `docs/` | Waffle's renders: `board-top.png`, `board-bottom.png` (seen from below) and `board-3v3-layer.png` (inner layer 2); `3d-top.jpg` and `3d-bottom.jpg`, ray-traced from Waffle's STEP and GLB exports |
 | `tools/jlc_upload.py` | turns Waffle's JLCPCB BOM and placement files into the ones to upload (see Ordering) |
 | `models/`, `tools/models3d/` | the parts' 3D models as Waffle stores them, and the script that drew the three new ones |
 
-Rev B's unused library files (AMS1117-3.3, the tact switch, the test point, the 20-pin header, AO3401A, the PNP
+The full-size design's unused library files (AMS1117-3.3, the tact switch, the test point, the 20-pin header, AO3401A, the PNP
 transistor, the 1 × 7 pin header), and first copies of the BOOT and Tag-Connect parts (`BOOT pads.wlib`,
 `BOOT-pads_2x1.0mm_P1.4mm.wlib`, `Tag-Connect_TC2030-NL.wlib`; the board uses `BOOT pads (2).wlib` and
 `Tag-Connect TC2030-NL.wlib`) are still in `libraries/` and can be deleted in Waffle.
@@ -164,7 +169,7 @@ changed. The BOM and placement files are the same as before.
 |---|---|---|
 | Starved thermal relief | 20 | 0402 and J1 ground pads, which keep their reliefs, where only one spoke or none reaches the pour; each has its own track to the GND plane |
 | Unrouted | 2 | U2's pins 1 to 6 and 3 to 4 are joined inside the part (ST's USBLC6-2 datasheet, page 1), so the USB lines run through it |
-| Symbol and footprint pins | 2 | J1 and Y1 carry Rev B's pin naming (J1's symbol pins by name, Y1's fourth pad unnamed); every pad still has its net |
+| Symbol and footprint pins | 2 | J1 and Y1 carry the full-size design's pin naming (J1's symbol pins by name, Y1's fourth pad unnamed); every pad still has its net |
 
 **Vias.** The board was routed with 0.2 mm drills, but at JLCPCB a 0.2 mm via makes them add a 4-wire Kelvin
 test and TG155 laminate: five bare boards cost $43.66 that way against $7.10 with 0.3 mm drills (28 December

@@ -12,11 +12,13 @@ The design is a native Waffle EDA project: open `probe-hs.waffle` in Waffle 0.8.
 
 ![The routed board, rendered by Waffle: top copper red, bottom copper blue, the GND pours shaded](docs/board.png)
 
-**Status: Rev A ordered from JLCPCB in December 2026; Rev B designed, not ordered.** Rev A, as ordered, is this
-folder as of commit `a5bc049`. A review after ordering found that Rev A's target-power interlock can't work: a
+**Status: Rev A, ordered from JLCPCB in December 2026, works. This folder now holds Rev A with its target power
+redone, which hasn't been ordered: the smaller [Rev B](../probe-hs-mini/) has the same fix and takes its place.**
+Rev A, as ordered, is this folder as of commit `a5bc049`. Until Rev B became the small board, the design here was
+called Rev B. A review after ordering found that Rev A's target-power interlock can't work: a
 target with its own supply above 3.3 V lifts the MCU's 3.3 V rail past its 4.0 V maximum while target power is
 on (see [Target power](#target-power)). On Rev A, switch target power on only for a target with no supply of its
-own. Rev B, the design in this folder now, gives target power its own regulator and a load switch instead, and
+own. The design in this folder now gives target power its own regulator and a load switch instead, and
 changes nothing else. Its schematic passes Waffle's ERC, and the routed board passes Waffle's board check
 against JLCPCB's 2-layer rules with 0 errors (see [Checks](#checks)). Waffle's JLCPCB job makes the gerbers,
 drill, BOM and placement files (see [Ordering](#ordering)). An earlier pre-order review found and fixed a
@@ -95,7 +97,7 @@ ST-Link/V2 use, so their 20-to-10-pin adapters work too, and it feeds the [targe
 for STM32's STDC14, TI's 14-pin, Arm's 20-pin 1.27 mm, Raspberry Pi's 3-pin JST-SH and loose jumper wires.
 
 **The LDOs.** High-speed USB and the 144 MHz core draw more than probe-lite's 200 mA XC6206 should carry. The
-AMS1117-3.3 is a basic part rated 1 A, and Rev B has two: U1 for the probe and U10 for target power alone, so a
+AMS1117-3.3 is a basic part rated 1 A, and this design has two: U1 for the probe and U10 for target power alone, so a
 target can't reach the MCU's supply whatever it does. Staying inside a USB 2.0 port's 500 mA leaves about 300 mA
 for the target. At 300 mA U10 drops 1.7 V and dissipates about 0.5 W; Waffle's thermal map puts its junction at
 about 61 °C in 25 °C still air, on the board's copper (warmer inside the case). Both are specified down to no
@@ -163,7 +165,7 @@ status LED D1 at (29.3, 7.0) and the green target-power LED D2 at (29.3, 35.0). 
 
 ## Cost
 
-Rev B's parts at JLCPCB's prices on 21 December 2026, each line at the price break for its quantity:
+This design's parts at JLCPCB's prices on 21 December 2026, each line at the price break for its quantity:
 
 | Boards | Parts per board |
 |---|---|
@@ -173,10 +175,10 @@ Rev B's parts at JLCPCB's prices on 21 December 2026, each line at the price bre
 | 1,000 | $2.51 |
 
 Before the board itself, assembly, and attrition, and with the 20-pin header included. The MCU is 36 to 39% of
-it. Rev B's target power adds about $0.43 a board for one and $0.23 at 1,000 over Rev A's, most of it the load
+it. The new target power adds about $0.43 a board for one and $0.23 at 1,000 over Rev A's, most of it the load
 switch and the second regulator. 72 parts are fitted (71 by JLCPCB and the 20-pin header by hand), of 27 part
 types; eight types are JLCPCB "extended" parts, which add a loading fee per order (about $3 each): the MCU, the
-USB ESD array, the translators, the USB-C receptacle, the two box headers, the blue LED and, new in Rev B, the
+USB ESD array, the translators, the USB-C receptacle, the two box headers, the blue LED and, new since Rev A, the
 load switch. The rest are basic parts. The 20-pin header is through-hole, so it adds JLCPCB's through-hole
 assembly step (or one hand-soldered part). Every fitted part carries its LCSC number in the `LCSC #`
 parameter.
@@ -274,7 +276,7 @@ target side only listens, target power is off, and reset is released. Rules for 
    mode.
    Holding BOOT while plugging in is only for recovery, if the main firmware is broken.
 6. **Target power.** Read VTREF before turning TPWR_EN on, and drop TPWR_EN if VTREF goes above 3.5 V or below
-   3.0 V. On Rev B a higher target supply can't reach the MCU's rail, but it holds TPWR_IN up through U11 until
+   3.0 V. Here and on Rev B a higher target supply can't reach the MCU's rail, but it holds TPWR_IN up through U11 until
    TPWR_EN drops; on Rev A this check is the only protection the MCU has (see [Target power](#target-power)).
 7. **Peripherals want pins that have another use here.** SPI2's NSS pin is PB12, TPWR_EN, so SPI2 runs with NSS in
    software. TIM1's break input is on the same pin and TIM8's is PA6, so neither may use its break function. USART1's
@@ -299,7 +301,7 @@ pin: there, firmware can receive on the SWO line instead (USART1 on PA8), when S
 As with probe-lite, the project was built through Waffle's own MCP server with the project open in Waffle, so
 each step was saved with Waffle's editing commands and redrawn in the open window. `PinHeader_1x07_P2.54mm` in
 `libraries/` is unused (the 20-pin header replaced it) and can be deleted in Waffle, and so are `AO3401A` and
-`PNP transistor, SOT-23` since Rev B (Rev A's target-power FETs and interlock). The two box headers' library
+`PNP transistor, SOT-23`, which were Rev A's target-power FETs and interlock. The two box headers' library
 files keep their first names (`PinHeader_2x05_P1.27mm_SMD`, `PinHeader_2x10_P2.54mm_Vertical`); the footprints in
 them are now named `IDC-Header_...`.
 
@@ -351,16 +353,16 @@ router boxed itself in: the MCU's 3.3 V pins to their capacitors, VTREF_SENSE, B
 and down through two vias to the button) and nTRST, which the router first sent 70 mm round the regulator and
 now drops through a via beside the MCU to run 25 mm on the bottom. The router also put vias inside SMD pads;
 every one was moved just outside, so the only vias left in pads are the five thermal vias in the MCU's exposed
-pad. Rev B's target-power parts were placed and routed by hand in Waffle: TPWR_IN runs 0.4 mm on the bottom
+pad. The new target-power parts were placed and routed by hand in Waffle: TPWR_IN runs 0.4 mm on the bottom
 along the board's lower edge from U10 to U11, 1 mm wide from U10's tab to C24. The board has 133 vias (0.6 mm,
 0.3 mm drill) and 397 tracks.
 
 ## Checks
 
-From Waffle 0.8.6, on Rev B as it is now:
+From Waffle 0.8.6, on this design as it is now:
 
 - **ERC:** passes, 0 errors and 1 warning: NRST has no driving source. It has the MCU's internal pull-up and a
-  capacitor. (Rev A had two more, TPWR_G and TPWR_ILK, nets of the switch Rev B removed.)
+  capacitor. (Rev A had two more, TPWR_G and TPWR_ILK, nets of the switch that the load switch replaced.)
 - **Schematic layout:** the render was checked for text overlapping text or wires (0 found), and Waffle's
   netlist matches the board net for net (its board update finds nothing to change).
 - **DRC:** 0 violations of the 17 JLCPCB 2-layer rules, every connection routed.
@@ -397,7 +399,8 @@ From Waffle 0.8.6, on Rev B as it is now:
 ## Ordering
 
 Waffle's output folder, `probe-hs-outputs/`, isn't in git. In Waffle, run the **JLCPCB order** output job
-(revision B; Rev A was ordered from revision A); it writes the gerber and drill zip, the BOM, the placement file
+(as revision B, which in this project means the design here, not the small Rev B; Rev A was ordered from
+revision A); it writes the gerber and drill zip, the BOM, the placement file
 and order notes. Then run
 `python tools/jlc_upload.py probe-hs-outputs/jobs/<the job's folder>`, which writes
 `BOM-probe-hs-JLC-upload.csv` and `CPL-probe-hs-JLC-upload.csv` beside Waffle's files. Upload those two and
@@ -420,21 +423,21 @@ assembly on the top side, J3 left off), $54.68 before shipping: board $3.20, set
 extended-part loading fees $18.54, assembly $2.08, nitrogen reflow $0.91. The blue LED accounts for $3.31 of it
 (its loading fee and parts). JLCPCB's placement check ("Confirm Parts Placement", about $0.45) is worth adding
 when ordering, because JLCPCB has no footprint for J2 to show in its preview. An earlier quote put UPS shipping at
-$26.19. Economic assembly is only offered once the finish isn't OSP (the default). A Rev B order adds the load
+$26.19. Economic assembly is only offered once the finish isn't OSP (the default). An order of this design adds the load
 switch's loading fee (about $3) and its part, and drops Rev A's switch parts.
 
 ## Next steps
 
 - JLCPCB's placement preview was checked on 19 December 2026 with Rev A's upload files: pin 1 of every part the
   script turns and both LEDs' polarity are right. It has no footprint for the 10-pin header J2, so add the
-  placement check when ordering. Before ordering Rev B, check pin 1 of U10 and U11 in the preview the same way.
+  placement check when ordering. Before ordering this design, check pin 1 of U10 and U11 in the preview the same way.
 - Bring up the Rev A boards with [`docs/probe-hs-bring-up.md`](../../docs/probe-hs-bring-up.md), without testing
   the interlock; the firmware, written to the [Firmware notes](#firmware-notes), is in
   [`firmware/probe`](../../firmware/probe/).
 
 ## Known limits
 
-- Rev A works as a probe, on the first board. Rev B isn't built.
+- Rev A works as a probe, on the first board. The design here, with the new target power, isn't built.
 - Rev A's target-power interlock doesn't work (see [Target power](#target-power)).
 - The USB pair isn't impedance-controlled (see Routing). It is short, which is what makes that tolerable at
   480 Mbit/s, but a 4-layer board would do it properly.
