@@ -1,0 +1,5 @@
+{"kind":"library","formatVersion":"2.0","id":"01a2be12-84ac-7f60-a137-bd30a2005e24","name":"BOOT-pads_2x1.0mm_P1.4mm","requires":[]}
+{"kind":"pad","id":"01a2be12-84b0-74a3-b03e-cbcae3bbb08a","order":"K","value":{"angle":0,"drill":0,"h":1000000,"number":"1","shape":"round","w":1000000,"x":-700000,"y":0}}
+{"kind":"pad","id":"01a2be12-84b0-74a3-b03e-cbcae3bbb08b","order":"e","value":{"angle":0,"drill":0,"h":1000000,"number":"2","shape":"round","w":1000000,"x":700000,"y":0}}
+{"kind":"shape","id":"01a2be12-84b0-74a3-b03e-cbcae3bbb08c","order":"V","side":"footprint","value":{"kind":"path","closed":true,"layer":"Mechanical 15","points":[[-1450000,-750000],[1450000,-750000],[1450000,750000],[-1450000,750000]],"style":"courtyard","width":50000}}
+{"kind":"librarySettings","id":"01a2be12-84b0-74a3-b03e-cbcae3bbb08d","value":{"category":"Footprints","footprint":{"height":0,"name":"BOOT-pads_2x1.0mm_P1.4mm","pads":[],"shapes":[]},"prefix":"U","state":"draft","value":""}}
