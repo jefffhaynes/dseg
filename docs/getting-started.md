@@ -190,7 +190,16 @@ new build as it appears.
 
 ### From the command line
 
-Open a session on the probe, then flash:
+```
+dseg flash build/firmware.elf
+```
+
+flashes an ELF or an Intel HEX file, verifies it and runs it, then lets go of the probe. Its
+exit status says whether it worked, so scripts can use it. `--base-address 0x08000000`
+places a raw binary, `--erase` erases all of flash first, and `--then reset-halt` leaves the
+chip halted at its reset vector. `dseg flash --help` lists the rest.
+
+To keep a session open and do more with it, make the calls yourself:
 
 ```
 dseg call session.open
@@ -198,8 +207,8 @@ dseg call flash.program '{"image": "build/firmware.elf"}'
 ```
 
 With one probe plugged in, `session.open` uses it, and with one session open, other calls
-use it. `session.open` detects STM32F4, STM32N6, nRF52 and RP2040 chips by themselves
-(STM32N6 programs load into SRAM). A CH32V305 has to be named, `{"chip": "CH32V305"}`, and
+use it. Both ways detect STM32F4, STM32N6, nRF52, RP2040 and i.MX RT1061/1062 chips by
+themselves (STM32N6 programs load into SRAM). A CH32V305 has to be named, `{"chip": "CH32V305"}`, and
 takes a probe-hs, because its two-wire debug port isn't SWD. Any other Cortex-M chip works by
 name from its vendor's CMSIS-Pack, the device family pack that Keil MDK, `cpackget` and pyOCD
 use:
@@ -277,6 +286,45 @@ this to `.vscode/launch.json`:
 
 STM32CubeIDE, other Eclipse-based IDEs and CLion connect the same way, as a remote GDB
 server on `localhost:3333`.
+
+## Use it from Zephyr's west
+
+With Zephyr 4.1 or later, `west flash`, `west debug`, `west debugserver`, `west attach` and
+`west rtt` can run dseg. The runner is in dseg's repository, which is a Zephyr module. Add
+it to your west manifest:
+
+```yaml
+manifest:
+  projects:
+    - name: dseg
+      url: https://github.com/jefffhaynes/dseg
+      revision: main
+      path: tools/dseg
+```
+
+or, with Zephyr 4.2 or later, clone it anywhere and set the environment variable
+`EXTRA_ZEPHYR_MODULES` to that directory, for the build and for `west flash`. The module adds nothing to your firmware, and the runner runs the
+`dseg` on your `PATH` (`--dseg` names another).
+
+Then offer dseg in your board's `board.cmake`, with the chip's name as `dseg call chip.search`
+shows it, and build again:
+
+```cmake
+board_runner_args(dseg "--chip=MIMXRT1062CVL5B")
+include(${ZEPHYR_DSEG_MODULE_DIR}/zephyr/dseg.board.cmake)
+```
+
+If the board offers other runners before it, choose dseg with `west flash -r dseg`.
+
+`west flash` programs the build's HEX file, or its binary if there is none, so firmware signed
+for MCUboot is flashed signed. `west debug` flashes the same file, then starts GDB with the
+ELF, halted at the reset vector. Don't use GDB's `load` with signed firmware: it writes the
+ELF, which has no signature. `-i` chooses a probe, `--speed` sets the clock in kHz, and
+`--connect-under-reset` is for firmware that turns off the debug pins.
+
+With sysbuild, west passes `--erase` to dseg for every image, so erasing for the second image
+would remove the first. Use `west flash --erase --domain mcuboot` and then `west flash`, or
+set `run_once` for `--erase` in `board.yml`.
 
 ## Let an AI agent use it
 

@@ -34,7 +34,7 @@ schematic and PCB editor.
   bootloader for updates.
 - **A host engine in Rust** that drives CMSIS-DAP v2 probes and ST-LINK/V2 and V3: ADIv5
   and ADIv6, Cortex-M run control, breakpoints, watchpoints and fault diagnosis, and flash
-  programming for STM32F4, nRF52, RP2040 and the CH32V305 of probe-hs itself, plus any other
+  programming for STM32F4, nRF52, RP2040, i.MX RT1060 and the CH32V305 of probe-hs itself, plus any other
   Cortex-M chip by name through its vendor's CMSIS-Pack.
 - **RTT tools** (`dseg rtt`): every channel at once, decoded (text, defmt, COBS, CBOR),
   timestamped, recorded, searchable and plotted, across resets.
@@ -102,7 +102,7 @@ The project is built in layers. Each one talks only to the layers next to it.
 | 1. Probe hardware | The physical probes, probe-hs and probe-lite, and the target adapter: target connectors, level shifting, target power and sensing, USB. | [`hardware/`](hardware/) |
 | 2. Probe firmware | Runs on probe-hs. Drives SWD/JTAG, SWO, the virtual COM port and target power, and serves CMSIS-DAP v2 and the native wire protocol over high-speed USB. A USB DFU bootloader updates it. | [`firmware/`](firmware/) |
 | 3. Host-to-probe protocol | Framed, batched requests and responses between host and probe. This crate is the host's side; the firmware has its own in C++, and tests run the two against each other. | [`crates/dseg-proto`](crates/dseg-proto) |
-| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and one more commercial probe family (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040, CH32V305; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
+| 4. Host core library | Probe abstraction, CMSIS-DAP v2, ST-LINK/V2 and V3, and one more commercial probe family (SWD) over USB, ADIv5/ADIv6 debug and access ports (including multi-drop SWD), memory access, Cortex-M run control, breakpoints, watchpoints and fault decoding, chip detection and flash programming (STM32F4, nRF52, RP2040, i.MX RT1060, CH32V305; STM32N6 programs load into SRAM; any other Cortex-M chip through its vendor's CMSIS-Pack and flash algorithms), record/replay of probe traffic, device discovery. Exposed to other languages through a C ABI. | [`crates/dseg-core`](crates/dseg-core), [`crates/dseg-pack`](crates/dseg-pack), [`crates/dseg-capi`](crates/dseg-capi) |
 | 4b. Engine | Owns every probe of a process and shares each attached target between any number of clients: async sessions, a cached state snapshot, halt/reset events, and a guard on irreversible writes. Every client (API, MCP, CLI, RTT) builds on it. | [`crates/dseg-engine`](crates/dseg-engine) |
 | 4c. RTT | Real-time transfer (RTT) on every channel at once: control block discovery, decoders (text with levels and ANSI, defmt, COBS, CBOR), host timestamps, recording, a query language, summaries and plots. Survives resets and marks the gaps. | [`crates/dseg-rtt`](crates/dseg-rtt) |
 | 4d. Bench | Runs the same reads and flashes through the engine and through the probe-rs command line tool (never linked) on a real board, reports differences and timings, and records each engine session so the test suite replays it without the board. | [`crates/dseg-bench`](crates/dseg-bench) |
@@ -121,7 +121,7 @@ The project is built in layers. Each one talks only to the layers next to it.
   buffers without allocating, so the same code runs in the probe firmware and on the host.
 - **Testable without hardware.** `dseg-core` ships a simulated target (`dseg_core::sim`)
   that models DP banking, power-up acknowledges, sticky errors, MEM-AP auto-increment and
-  the Cortex-M debug registers, with chip models (STM32F4, nRF52, RP2040) whose flash
+  the Cortex-M debug registers, with chip models (STM32F4, nRF52, RP2040, i.MX RT1060) whose flash
   controllers behave like the real ones and an ARMv6-M interpreter that runs vendors'
   flash algorithms against them, plus a loopback transport that serves
   wire-protocol frames the way probe firmware would. Sessions that the bench records on
@@ -151,7 +151,7 @@ crates/
   dseg-gdb/     GDB server over the API: the GDB remote protocol on TCP, for GDB and IDEs
   dseg-capi/    C ABI over dseg-core (cdylib); header generated to include/dseg.h
   dseg-web/     serves the app, and the API over a WebSocket, on localhost
-  dseg-cli/     the `dseg` command line tool, including `dseg daemon`, `dseg mcp`, `dseg gdb` and `dseg app`
+  dseg-cli/     the `dseg` command line tool, including `dseg daemon`, `dseg mcp`, `dseg gdb`, `dseg flash` and `dseg app`
   dseg-launcher/  `dseg-app`, which opens the app from a desktop shortcut without a console window
 app/           the desktop app's front end (TypeScript, React)
 bench/         hardware bench runs on boards: stm32n6/ runs dseg on an STM32N6570-DK through
@@ -286,7 +286,8 @@ a person can always take control from an agent, and the agent is told who has it
 
 ### Chips
 
-STM32F4, nRF52 and RP2040 chips are detected and flashed by code of our own, and STM32N6
+STM32F4, nRF52, RP2040 and i.MX RT1061/1062 chips are detected and flashed by code of our
+own, the last two through their boot ROM and whatever flash chip the board has, and STM32N6
 chips are detected and load programs into SRAM. The CH32V305, which is probe-hs's own MCU, can
 be flashed through a probe-hs once it is named (`{"chip": "CH32V305"}`), because WCH's two-wire
 debug port isn't SWD. Any other Cortex-M chip works by name from its vendor's CMSIS-Pack, the
@@ -379,6 +380,17 @@ button ends the session, so the firmware is not left halted with no debugger att
 after GDB's `kill`, the core stays halted. One GDB connects at a time, to core 0 of the
 session.
 
+### Zephyr's west
+
+`dseg flash FILE` programs, verifies and starts a file as one command with one exit status,
+for scripts and build tools. The repository is also a Zephyr module ([`zephyr/`](zephyr))
+with a west runner, so `west flash`, `west debug`, `west debugserver`, `west attach` and
+`west rtt` can use dseg with Zephyr 4.1 or later; [Getting started](docs/getting-started.md#use-it-from-zephyrs-west)
+says how. Firmware signed for MCUboot after linking counts as matching the ELF it was made
+from, so its symbols are used without a warning. The runner has run with Zephyr 4.1's and
+current west scripts on the simulated i.MX RT1062 (`dseg daemon --sim imxrt1060`), not yet on
+a board.
+
 ### The app
 
 `dseg app` opens the debugger's app in a window of its own. At its simplest it is a
@@ -443,7 +455,7 @@ Early, and mostly tested against the simulator.
   18 MHz SWD: attaching to a running core, memory reads, halt, step, a breakpoint, resume and
   RTT. `dseg list` enumerates real USB devices.
 - **Written, not yet run on hardware:** every flash driver (STM32F4, nRF52, RP2040,
-  CH32V305 and CMSIS-Pack flash algorithms). They are tested against the simulator, as are
+  i.MX RT1060, CH32V305 and CMSIS-Pack flash algorithms). They are tested against the simulator, as are
   the debug server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
   backtraces and variables on a simulated STM32F4 running real firmware.
 - **probe-hs:** the first Rev A board runs its firmware and bootloader and works as a probe;
