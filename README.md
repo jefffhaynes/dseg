@@ -77,8 +77,8 @@ from 3D models we draw ourselves ([`tools/models3d`](hardware/probe-hs/tools/mod
 each from the maker's drawing or the package's standard outline.
 
 A new board gets its first firmware through its test pads, from a WCH-LinkE, from a
-Raspberry Pi's GPIO pins with [`pi-funprog`](firmware/pi-funprog/), or from another probe-hs,
-which hasn't been tried on boards yet; after that it updates itself over USB.
+Raspberry Pi's GPIO pins with [`pi-funprog`](firmware/pi-funprog/), or from another probe-hs;
+after that it updates itself over USB.
 [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md) is the checklist for the first boards.
 
 ### The case
@@ -492,12 +492,13 @@ Early, and mostly tested against the simulator.
   core, memory reads and writes, halt, step and resume, and a close that leaves the firmware
   running. The CMSIS-DAP v2 backend has run on the first probe-hs with an nRF5340, up to
   18 MHz SWD: attaching to a running core, memory reads, halt, step, a breakpoint, resume and
-  RTT. `dseg list` enumerates real USB devices.
-- **Written, not yet run on hardware:** every flash driver (STM32F4, nRF52, RP2040,
-  i.MX RT1060, CH32V305 and CMSIS-Pack flash algorithms). They are tested against the simulator, as are
+  RTT. It has also programmed the bootloader into a second, blank probe-hs (CH32V305), and verified
+  it. `dseg list` enumerates real USB devices.
+- **Written, not yet run on hardware:** the other flash drivers (STM32F4, nRF52, RP2040,
+  i.MX RT1060 and CMSIS-Pack flash algorithms). They are tested against the simulator, as are
   the debug server, `dseg call`, `dseg mcp`, `dseg gdb` and the app, end to end, including faults,
   backtraces and variables on a simulated STM32F4 running real firmware.
-- **probe-hs:** the first Rev A board runs its firmware and bootloader and works as a probe;
+- **probe-hs:** two Rev A boards run their firmware and bootloader, and the first works as a probe;
   [Rev B](#rev-b) is routed but not ordered. `cargo run -p dseg-core --example probe-hs-check`
   is the first check for a new board (see [docs/probe-hs-bring-up.md](docs/probe-hs-bring-up.md)).
 
