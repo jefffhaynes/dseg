@@ -182,7 +182,8 @@ impl Ch32V305Sim {
     fn read_register(&mut self, offset: u32) -> Option<u32> {
         Some(match offset {
             0x0C => {
-                let busy = self.busy > 0;
+                // A page that has begun to load keeps the controller busy until it is started.
+                let busy = self.busy > 0 || !self.page.is_empty();
                 self.busy = self.busy.saturating_sub(1);
                 let word_busy = std::mem::take(&mut self.word_busy);
                 self.status | if busy { BSY } else { 0 } | if word_busy { WR_BSY } else { 0 }

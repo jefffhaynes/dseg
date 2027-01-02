@@ -47,6 +47,7 @@ const FLASH_MODEKEYR: u32 = 0x4002_2024;
 const KEY1: u32 = 0x4567_0123;
 const KEY2: u32 = 0xCDEF_89AB;
 
+/// An operation is running, or a page has begun to load and was not started yet.
 const STATR_BSY: u32 = 1 << 0;
 /// The page buffer has not taken the last word yet.
 const STATR_WR_BSY: u32 = 1 << 1;
@@ -271,7 +272,7 @@ impl Ch32V305Flash {
                     u64::from(address),
                     &words,
                     u64::from(FLASH_STATR),
-                    STATR_BSY | STATR_WR_BSY,
+                    STATR_WR_BSY,
                 )
             },
         )
