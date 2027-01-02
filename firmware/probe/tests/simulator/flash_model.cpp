@@ -104,7 +104,8 @@ std::uint32_t FlashModel::read_option(std::uint32_t offset) const {
 std::uint32_t FlashModel::read_register(std::uint32_t offset, std::uint64_t now) const {
   switch (offset) {
     case kStatus:
-      return (busy(now) ? (status_ & ~kDone) | kBusy : status_) |
+      // A page that has begun to load keeps the controller busy until it is started.
+      return (busy(now) || page_ ? (status_ & ~kDone) | kBusy : status_) |
              (now < word_busy_until_ ? kWordBusy : 0U);
     case kControl:
       return control_;
@@ -238,6 +239,8 @@ void FlashModel::start_programming(std::uint64_t now) {
     throw Failure{"a page of flash was programmed before all of it was loaded"};
   }
   const std::uint32_t offset = *page_ * kPageBytes;
+  page_.reset();
+  loaded_words_.clear();
   if (!writable(offset)) {
     status_ |= kProtectionError;
     return;
@@ -249,8 +252,6 @@ void FlashModel::start_programming(std::uint64_t now) {
   const bool whole = powered();
   std::ranges::copy(reached(std::span<std::uint32_t>{page_buffer_}, whole),
                     reached(page, whole).begin());
-  page_.reset();
-  loaded_words_.clear();
   if (!whole) {
     throw PowerCut{};
   }

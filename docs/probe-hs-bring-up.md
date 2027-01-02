@@ -122,17 +122,15 @@ wlink flash --address 0x08000000 probe-hs-boot.bin
 
 ### With another probe-hs
 
-**Not tried on a board yet.** It works from dseg through the probe's firmware to a simulated CH32V305.
-
 The probe that does the programming needs firmware with RVSWD, so [update it](#the-application-goes-on) first; dseg says
 so if it's too old. Wire it to the new board, with both unplugged:
 
-| Working probe, J2 (10-pin) | Signal | New board |
-|---|---|---|
-| pin 1 | VTREF | TP4 |
-| pin 2 | SWDIO | TP1 |
-| pin 3 | GND | TP5 |
-| pin 4 | SWCLK | TP2 |
+| Working probe, J2 (10-pin) | or J3 (20-pin) | Signal | New board |
+|---|---|---|---|
+| pin 1 | pin 1 | VTREF | TP4 |
+| pin 2 | pin 7 | SWDIO | TP1 |
+| pin 3 | pin 4 | GND | TP5 |
+| pin 4 | pin 9 | SWCLK | TP2 |
 
 Keep the wires short, under about 20 cm. Then plug both into USB. The new board has to run from its own USB port: TP4
 only tells the probe what voltage to use on the wires, so **leave the probe's target power off**, as it is after plugging
@@ -181,8 +179,10 @@ With only the bootloader in flash, it finds no application and stays in USB DFU 
   with no warning mark, with no driver installed by hand.
 - [ ] **It says why it waits.** `dfu-util -l` lists one DFU interface, named "Application (there is none)". The
   [other names](../firmware/probe/README.md#the-bootloader) are worth knowing for later.
-- If D1 is on but nothing enumerates, suspect USB: the D+/D- routing, the ESD array U2, or the 12 MHz crystal (the
-  USB PHY's PLL needs it). If D1 stays off too, the bootloader isn't running: read the flash back and compare.
+- If D1 is on but nothing enumerates, try another USB cable first. One that only carries power looks just like this:
+  the PC shows no device at all, not even a failed one. With a good cable, suspect the D+/D- routing, the ESD array
+  U2, or the 12 MHz crystal (the USB PHY's PLL needs it). If D1 stays off too, the bootloader isn't running: read the
+  flash back and compare.
 
 ### The application goes on
 
@@ -416,16 +416,16 @@ What the board, the firmware and the tools don't do yet, which shows up during b
 
 ## Record for each board
 
-| | Board 1 (Rev A, 2026-12-28) | Board 2 | Board 3 |
+| | Board 1 (Rev A, 2026-12-28) | Board 2 (Rev A, 2027-01-01) | Board 3 |
 |---|---|---|---|
-| Serial number | 61C8ABCDCB73BDDEE339E339 | | |
-| Current at first power, no firmware | not measured | | |
-| +3V3 at TP4 | not measured | | |
-| First programming (Pi, WCH-LinkE or another probe-hs), time to write the bootloader | Pi 4, 4 s, read back identical | | |
-| Bootloader: D1 on, enumerates at high speed | yes, on Windows 11 | | |
-| Application through DFU | twice, 1.5 s each, with a script in place of dfu-util | | |
+| Serial number | 61C8ABCDCB73BDDEE339E339 | DBBDABCD4568BDDEE339E339 | |
+| Current at first power, no firmware | not measured | not measured | |
+| +3V3 at TP4 | not measured | 3.25 V, as board 1 measures its VTREF | |
+| First programming (Pi, WCH-LinkE or another probe-hs), time to write the bootloader | Pi 4, 4 s, read back identical | board 1 and dseg, 4.0 s, read back identical | |
+| Bootloader: D1 on, enumerates at high speed | yes, on Windows 11 | yes, on Windows 11 | |
+| Application through DFU | twice, 1.5 s each, with a script in place of dfu-util | once, 1.55 s, with the same script | |
 | Application enumerates, four functions | yes, no driver to install | | |
-| VTREF and nRESET read with nothing attached, and with the DK (probe-hs-check against the meter) | 0.00 V and 0.00 V; not compared with a meter | | |
+| VTREF and nRESET read with nothing attached, and with the DK (probe-hs-check against the meter) | 0.00 V and 0.00 V; not compared with a meter | 0.00 V and 0.00 V with nothing attached | |
 | Target power: VTREF with no load, with 100 mA | 3.26 V; not tried with a load | | |
 | `DPIDR` on the DK: 0.56, 2.25, 9, 18 MHz, and 36 MHz with normal / late sampling | | | |
 | N6 bench at 1, 4.5 and 18 MHz: checks passed | | | |
