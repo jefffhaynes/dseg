@@ -4,10 +4,13 @@ dseg, the **Debug Server for Embedded Gear**, is an open, AI-first debug probe e
 probe hardware, probe firmware, a host-to-probe wire protocol, a Rust host core with a C
 ABI, and a command line and MCP surface that AI agents can drive as easily as people can.
 
-![The first probe-hs board, its blue LED lit, connected by ribbon cable to a Nordic nRF7002 DK, with a Raspberry Pi beside it](docs/images/probe-hs-photo.jpg)
+| Debugging an nRF5340 | Programming another probe-hs |
+|---|---|
+| ![The first probe-hs board, its blue LED lit, connected by ribbon cable to a Nordic nRF7002 DK, with a Raspberry Pi beside it](docs/images/probe-hs-photo.jpg) | ![Two probe-hs boards: wires run from the 20-pin header of the one in front to needle probes on the test pads of the one behind](docs/images/probe-hs-programs-probe-hs.jpg) |
 
-*The first probe-hs board (Rev A) debugging the nRF5340 on a Nordic nRF7002 DK. The Raspberry
-Pi on the left wrote its bootloader.*
+*The first probe-hs board (Rev A) at work. Left: on a Nordic nRF7002 DK, beside the Raspberry
+Pi that wrote its bootloader. Right: in front, writing the bootloader of a second probe-hs
+through its test pads.*
 
 The command is `dseg`, and the crates, environment variables and C symbols share that
 prefix. The project is not related to the [DSEG](https://github.com/keshikan/DSEG)
