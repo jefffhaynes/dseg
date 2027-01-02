@@ -894,8 +894,6 @@ pub struct Imxrt1060Sim {
     pub page_size: u32,
     /// `OCOTP_CFG3`. Bit 20 makes the chip an RT1064.
     pub ocotp_cfg3: u32,
-    /// `GPR16` and `GPR17`, which set the split of FlexRAM.
-    pub gpr: [u32; 2],
     /// `CCM_CCGR0` to `CCM_CCGR7`, the clock gates.
     pub clock_gates: [u32; 8],
     /// `CS` of the watchdog that runs out of reset (RTWDOG).
@@ -955,7 +953,6 @@ impl Imxrt1060Sim {
             flash_fitted: true,
             page_size: 256,
             ocotp_cfg3: 0,
-            gpr: [0x0020_0003, 0],
             clock_gates: [u32::MAX; 8],
             rtwdog_cs: Self::RTWDOG_CS_RESET,
             rom_calls: Vec::new(),
@@ -1014,14 +1011,6 @@ impl Imxrt1060Sim {
                 let off = self.gated(2, 6, "OCOTP");
                 Some(if off { 0 } else { self.ocotp_cfg3 })
             }
-            0x400A_C040 | 0x400A_C044 => {
-                let off = self.gated(4, 2, "IOMUXC_GPR");
-                Some(if off {
-                    0
-                } else {
-                    self.gpr[(address - 0x400A_C040) as usize / 4]
-                })
-            }
             0x400F_C068..=0x400F_C084 => {
                 Some(self.clock_gates[(address - 0x400F_C068) as usize / 4])
             }
@@ -1048,7 +1037,6 @@ impl Imxrt1060Sim {
 
     fn write(&mut self, address: u32, value: u32) -> bool {
         match address {
-            0x400A_C040 | 0x400A_C044 => self.gpr[(address - 0x400A_C040) as usize / 4] = value,
             0x400F_C068..=0x400F_C084 => {
                 self.clock_gates[(address - 0x400F_C068) as usize / 4] = value;
             }

@@ -428,10 +428,10 @@ session.
 for scripts and build tools. The repository is also a Zephyr module ([`zephyr/`](zephyr))
 with a west runner, so `west flash`, `west debug`, `west debugserver`, `west attach` and
 `west rtt` can use dseg with Zephyr 4.1 or later; [Getting started](docs/getting-started.md#use-it-from-zephyrs-west)
-says how. Firmware signed for MCUboot after linking counts as matching the ELF it was made
-from, so its symbols are used without a warning. The runner has run with Zephyr 4.1's and
-current west scripts on the simulated i.MX RT1062 (`dseg daemon --sim imxrt1060`), not yet on
-a board.
+says how. Firmware signed after linking, for MCUboot or a boot program of your own, counts as
+matching the ELF it was made from if the linker left zeros where the header goes, so its
+symbols are used without a warning. The runner has run with Zephyr 4.1's and current west
+scripts on the simulated i.MX RT1062 (`dseg daemon --sim imxrt1060`), not yet on a board.
 
 ### The app
 

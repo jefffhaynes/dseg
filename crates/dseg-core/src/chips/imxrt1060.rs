@@ -5,6 +5,11 @@
 //! the same silicon with a flash chip in the package, on other pins; bit 20 of `OCOTP_CFG3`
 //! at `0x401F_4440` tells it apart, and it is not supported here.
 //!
+//! Firmware splits the 512 KiB of FlexRAM between ITCM, DTCM and OCRAM, usually in its first
+//! instructions, so a split read at attach can be out of date soon after. The memory map
+//! gives each of the three the most it can have instead. FlexRAM flags an access to an
+//! address that no bank is allocated to as an error.
+//!
 //! The chip has no flash of its own. It boots from a serial NOR flash chip on its FlexSPI
 //! controller, mapped at `0x6000_0000`, whose size depends on the board. The driver programs
 //! it by calling the boot ROM's FlexSPI NOR functions. The word at `0x0020_001C` points to
@@ -39,15 +44,13 @@ const OCOTP: u32 = 0x401F_4000;
 const OCOTP_CFG3: u32 = OCOTP + 0x440;
 /// `OCOTP_CFG3`: a flash chip is in the package, as on the RT1064.
 const CFG3_FLASH_IN_PACKAGE: u32 = 1 << 20;
-const GPR16: u32 = 0x400A_C040;
-/// `GPR16`: the split of FlexRAM comes from `GPR17` instead of the fuses.
-const GPR16_BANK_CFG_SEL: u32 = 1 << 2;
-const GPR17: u32 = 0x400A_C044;
 
-/// Clock gates of the modules that are read at attach, as a `CCM_CCGRn` register and a
-/// mask. Reading a module whose clock the firmware has stopped can hang the bus.
+/// The clock gate of OCOTP, as a `CCM_CCGRn` register and a mask. Reading a module whose
+/// clock the firmware has stopped can hang the bus.
 const GATE_OCOTP: (u32, u32) = (0x400F_C070, 0b11 << 12);
-const GATE_GPR: (u32, u32) = (0x400F_C078, 0b11 << 4);
+
+/// Size of FlexRAM, and the most of it that ITCM, DTCM or OCRAM can each be given.
+const FLEXRAM: u64 = 512 * 1024;
 
 const FLASH_BASE: u32 = 0x6000_0000;
 const FLASH_WINDOW: u32 = 0x1000_0000;
@@ -66,11 +69,7 @@ pub fn identify<P: Probe>(target: &mut Target<P>) -> Result<Option<Identity>> {
     if cfg3 & CFG3_FLASH_IN_PACKAGE != 0 {
         return Ok(None);
     }
-    let banks = match read_gated(target, GATE_GPR, GPR16)? {
-        Some(gpr16) if gpr16 & GPR16_BANK_CFG_SEL != 0 => try_read(target, GPR17)?,
-        _ => None,
-    };
-    Ok(Some(describe(FlexRam::new(banks))))
+    Ok(Some(describe()))
 }
 
 /// Reads a register, or returns `None` if its module's clock is off.
@@ -85,38 +84,28 @@ fn read_gated<P: Probe>(
     }
 }
 
-/// How the 512 KiB of FlexRAM are split, in KiB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FlexRam {
-    itcm: u64,
-    dtcm: u64,
-    ocram: u64,
-}
-
-impl FlexRam {
-    /// The split that `GPR17` gives, with two bits for each of 16 banks of 32 KiB, or the
-    /// one the fuses of an unprogrammed chip give.
-    fn new(banks: Option<u32>) -> Self {
-        let Some(banks) = banks else {
-            return Self {
-                itcm: 128,
-                dtcm: 128,
-                ocram: 256,
-            };
-        };
-        let kib = |kind: u32| 32 * (0..16).filter(|i| banks >> (2 * i) & 0b11 == kind).count();
-        Self {
-            itcm: kib(0b11) as u64,
-            dtcm: kib(0b10) as u64,
-            ocram: kib(0b01) as u64,
-        }
-    }
-}
-
-fn describe(ram: FlexRam) -> Identity {
-    let mut memory = vec![
+fn describe() -> Identity {
+    let memory = vec![
+        MemoryRegion::new(
+            "ITCM (size set by the firmware)",
+            MemoryKind::Ram,
+            0x0000_0000,
+            FLEXRAM,
+        ),
         MemoryRegion::new("Boot ROM", MemoryKind::Rom, 0x0020_0000, 128 * 1024),
+        MemoryRegion::new(
+            "DTCM (size set by the firmware)",
+            MemoryKind::Ram,
+            0x2000_0000,
+            FLEXRAM,
+        ),
         MemoryRegion::new("OCRAM2", MemoryKind::Ram, 0x2020_0000, 512 * 1024),
+        MemoryRegion::new(
+            "OCRAM in FlexRAM (size set by the firmware)",
+            MemoryKind::Ram,
+            0x2028_0000,
+            FLEXRAM,
+        ),
         MemoryRegion::new(
             "Peripherals",
             MemoryKind::Peripheral,
@@ -139,15 +128,6 @@ fn describe(ram: FlexRam) -> Identity {
             0x1000_0000,
         ),
     ];
-    for (name, start, kib) in [
-        ("ITCM", 0x0000_0000, ram.itcm),
-        ("DTCM", 0x2000_0000, ram.dtcm),
-        ("OCRAM (FlexRAM)", 0x2028_0000, ram.ocram),
-    ] {
-        if kib > 0 {
-            memory.push(MemoryRegion::new(name, MemoryKind::Ram, start, kib * 1024));
-        }
-    }
     Identity {
         name: "MIMXRT1061/1062".into(),
         family: Some("mimxrt1060".into()),
@@ -526,23 +506,6 @@ impl FlashDriver for Imxrt1060Flash {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn flexram_banks_are_counted_by_kind() {
-        // Fuse default: 128 KiB ITCM, 128 KiB DTCM, 256 KiB OCRAM.
-        let default = FlexRam::new(None);
-        assert_eq!(FlexRam::new(Some(0x55AA_FF55)), default);
-        assert_eq!(
-            FlexRam::new(Some(0xFFFF_AAAA)),
-            FlexRam {
-                itcm: 256,
-                dtcm: 256,
-                ocram: 0
-            }
-        );
-        let without_ocram = describe(FlexRam::new(Some(0xFFFF_AAAA)));
-        assert!(!without_ocram.memory.iter().any(|r| r.start == 0x2028_0000));
-    }
 
     #[test]
     fn the_config_block_follows_the_code() {

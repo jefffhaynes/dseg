@@ -317,10 +317,10 @@ include(${ZEPHYR_DSEG_MODULE_DIR}/zephyr/dseg.board.cmake)
 If the board offers other runners before it, choose dseg with `west flash -r dseg`.
 
 `west flash` programs the build's HEX file, or its binary if there is none, so firmware signed
-for MCUboot is flashed signed. `west debug` flashes the same file, then starts GDB with the
-ELF, halted at the reset vector. Don't use GDB's `load` with signed firmware: it writes the
-ELF, which has no signature. `-i` chooses a probe, `--speed` sets the clock in kHz, and
-`--connect-under-reset` is for firmware that turns off the debug pins.
+after linking, as for MCUboot, is flashed signed. `west debug` flashes the same file, then
+starts GDB with the ELF, halted at the reset vector. Don't use GDB's `load` with signed
+firmware: it writes the ELF, which has no signature. `-i` chooses a probe, `--speed` sets the
+clock in kHz, and `--connect-under-reset` is for firmware that turns off the debug pins.
 
 With sysbuild, west passes `--erase` to dseg for every image, so erasing for the second image
 would remove the first. Use `west flash --erase --domain mcuboot` and then `west flash`, or

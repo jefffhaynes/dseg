@@ -336,19 +336,8 @@ fn imxrt_with(change: impl FnOnce(&mut Imxrt1060Sim)) -> SimChip {
     SimChip::Imxrt1060(chip)
 }
 
-/// The RAM regions of an RT1062 whose `GPR16` and `GPR17` hold `gpr`, as (start, KiB).
-fn imxrt_ram(gpr: [u32; 2]) -> Vec<(u64, u64)> {
-    let (sim, target) = attach(imxrt_with(|chip| chip.gpr = gpr));
-    assert!(imxrt(&sim).misuse.is_empty());
-    let regions = target.description().memory.iter();
-    regions
-        .filter(|r| r.kind == MemoryKind::Ram)
-        .map(|r| (r.start, r.size / 1024))
-        .collect()
-}
-
 #[test]
-fn imxrt1062_is_identified_with_its_ram_split() {
+fn imxrt1062_is_identified_with_all_the_ram_it_can_have() {
     let (_, target) = attach(SimChip::Imxrt1060(Imxrt1060Sim::new()));
     let d = target.description();
     assert_eq!(d.name, "MIMXRT1061/1062");
@@ -360,15 +349,17 @@ fn imxrt1062_is_identified_with_its_ram_split() {
     assert_eq!((flash.start, flash.erase_size), (0x6000_0000, Some(4096)));
     assert!(d.guarded.iter().any(|g| g.overlaps(0x401F_4000, 4)));
 
-    // The fuses' split, then one the firmware chose: 64 KiB ITCM and 448 KiB DTCM.
-    let ocram2 = (0x2020_0000, 512);
+    let ram = d.memory.iter().filter(|r| r.kind == MemoryKind::Ram);
+    let ram: Vec<_> = ram.map(|r| (r.start, r.size / 1024)).collect();
     assert_eq!(
-        imxrt_ram([0x0020_0003, 0xFAAA_AAAA]),
-        [(0, 128), (0x2000_0000, 128), ocram2, (0x2028_0000, 256)]
-    );
-    assert_eq!(
-        imxrt_ram([0x0020_0007, 0xFAAA_AAAA]),
-        [(0, 64), (0x2000_0000, 448), ocram2]
+        ram,
+        [
+            (0, 512),
+            (0x2000_0000, 512),
+            (0x2020_0000, 512),
+            (0x2028_0000, 512)
+        ],
+        "ITCM, DTCM, OCRAM2, and OCRAM in FlexRAM"
     );
 }
 
