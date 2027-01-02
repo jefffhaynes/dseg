@@ -467,7 +467,8 @@ pub(crate) async fn load_image(
         reply = reply.next(Next::new(
             "flash.program",
             json!({"session": sid(&ses)}),
-            "Flash this image so the target runs it.",
+            "Flash this image so the target runs it. If the firmware is signed after linking, \
+             give the signed file as `image` instead.",
         ));
     }
     reply = reply.next(Next::new(

@@ -8,16 +8,12 @@ use dseg_api::error::{ApiError, ApiResult};
 use dseg_api::methods::session::ImageInfo;
 use dseg_api::state::{ImageStatus, Location};
 use dseg_api::values::Addr;
-use dseg_sym::Symbols;
+use dseg_sym::{Segment, Symbols};
 
 use crate::convert::sym_error;
 
 /// Most bytes compared with the target when checking whether it runs the image.
 const COMPARE_LIMIT: u64 = 256 * 1024;
-
-/// What an MCUboot image starts with, and the length of the header it is part of.
-const MCUBOOT_MAGIC: [u8; 4] = 0x96F3_B83D_u32.to_le_bytes();
-const MCUBOOT_HEADER: usize = 32;
 
 pub(crate) struct Image {
     pub path: PathBuf,
@@ -168,7 +164,8 @@ impl Image {
     /// Compares the image's loadable segments with target memory, up to a limit. An
     /// image that lies entirely in RAM (a program that runs from RAM, as on an STM32N6) is
     /// compared by its functions' code alone: its variables change as it runs. An image
-    /// signed for MCUboot after it was linked matches the ELF it was made from.
+    /// signed after it was linked matches the ELF it was made from, if the linker left
+    /// zeros where signing puts the header.
     pub async fn compare(&self, session: &dseg_engine::Session) -> ImageStatus {
         let segments = self.symbols.summary().segments;
         let memory = &session.target().memory;
@@ -199,10 +196,7 @@ impl Image {
                 })
                 .collect()
         } else {
-            segments
-                .iter()
-                .map(|s| (s.address, s.data.as_slice()))
-                .collect()
+            without_header_space(&segments)
         };
         let mut budget = COMPARE_LIMIT;
         for (start, data) in ranges {
@@ -212,7 +206,7 @@ impl Image {
                 }
                 let address = start + (i * 4096) as u64;
                 match session.read_memory(address, chunk.len()).await {
-                    Ok(bytes) if bytes == chunk || (i == 0 && signed_from(&bytes, chunk)) => {}
+                    Ok(bytes) if bytes == chunk => {}
                     Ok(_) => return ImageStatus::Differs,
                     Err(_) => return ImageStatus::Unchecked,
                 }
@@ -223,14 +217,24 @@ impl Image {
     }
 }
 
-/// Whether `target` is what signing for MCUboot makes of `linked`, the first bytes of an
-/// image: the same, but for a header in the space the linker left empty for it.
-fn signed_from(target: &[u8], linked: &[u8]) -> bool {
-    target.len() == linked.len()
-        && target.len() >= MCUBOOT_HEADER
-        && target.starts_with(&MCUBOOT_MAGIC)
-        && linked[..MCUBOOT_HEADER].iter().all(|b| *b == 0)
-        && target[MCUBOOT_HEADER..] == linked[MCUBOOT_HEADER..]
+/// The segments as (address, bytes), without the zeros that the first one starts with. A
+/// vector table can't start with that many, so they are space for a header that is filled in
+/// after linking, when the image is signed. They are counted in steps of 32 bytes, to keep
+/// zeros at the start of the vector table itself.
+fn without_header_space(segments: &[Segment]) -> Vec<(u64, &[u8])> {
+    let first = segments.iter().map(|s| s.address).min();
+    segments
+        .iter()
+        .map(|s| {
+            let zeros = s.data.iter().take_while(|b| **b == 0).count();
+            let skip = if Some(s.address) == first {
+                zeros & !31
+            } else {
+                0
+            };
+            (s.address + skip as u64, &s.data[skip..])
+        })
+        .collect()
 }
 
 /// For each path, the shortest run of its last components that no other path ends with.
@@ -273,23 +277,24 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_image_matches_the_elf_it_was_made_from() {
-        let mut linked = vec![0; 32];
-        linked.extend_from_slice(b"vectors and code");
-        let mut signed = linked.clone();
-        signed[..4].copy_from_slice(&[0x3D, 0xB8, 0xF3, 0x96]);
-        signed[12] = 0x10;
-        assert!(super::signed_from(&signed, &linked));
-
-        let mut other = signed.clone();
-        other[40] ^= 1;
-        assert!(!super::signed_from(&other, &linked), "other code");
-        let mut no_space = linked.clone();
-        no_space[0] = 0x20;
-        assert!(!super::signed_from(&signed, &no_space));
-        let mut no_header = linked.clone();
-        no_header[12] = 0x10;
-        assert!(!super::signed_from(&no_header, &linked));
+    fn space_for_a_header_is_not_compared() {
+        let segment = |address, zeros, rest: &[u8]| {
+            let mut data = vec![0; zeros];
+            data.extend_from_slice(rest);
+            super::Segment { address, data }
+        };
+        // A stack pointer of 0x2000_8000 starts the vector table with a zero byte.
+        let vectors = [0x00, 0x80, 0x00, 0x20, 0x01];
+        for (zeros, skipped) in [(0, 0), (16, 0), (32, 32), (0x1200, 0x1200)] {
+            let segments = [
+                segment(0x6003_0000, 64, b"data"),
+                segment(0x6002_0000, zeros, &vectors),
+            ];
+            let ranges = super::without_header_space(&segments);
+            assert_eq!(ranges[0], (0x6003_0000, &segments[0].data[..]));
+            let rest = &segments[1].data[skipped..];
+            assert_eq!(ranges[1], (0x6002_0000 + skipped as u64, rest));
+        }
     }
 
     #[test]
